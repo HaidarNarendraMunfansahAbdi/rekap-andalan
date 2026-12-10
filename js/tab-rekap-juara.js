@@ -147,11 +147,27 @@
         status: status, dq: status === 'DQ', timer: timer
       };
     });
-    const penalties = teams.map(function (team) {
-      const points = number(team.timer[6]);
-      return points === null || points <= 0 ? null
-        : { teamId: team.teamId, type: 'UMUM', points: points };
-    }).filter(Boolean);
+    const timerHeaders = (ctx.state.tabs.Timer_Lapangan || {}).headers || [];
+    const rankPenaltyIndex = timerHeaders.indexOf('Penalti_Peringkat');
+    const generalPenaltyIndex = timerHeaders.indexOf('Penalti_Umum');
+    const penalties = teams.reduce(function (result, team) {
+      const rankPoints = rankPenaltyIndex >= 0 ? number(team.timer[rankPenaltyIndex]) : null;
+      const generalPoints = generalPenaltyIndex >= 0 ? number(team.timer[generalPenaltyIndex]) : null;
+      const hasTypedPenalties = rankPoints !== null || generalPoints !== null;
+      const legacyTotal = number(team.timer[6]);
+      const entries = hasTypedPenalties
+        ? [
+          { type: 'PERINGKAT', points: rankPoints || 0 },
+          { type: 'UMUM', points: generalPoints || 0 }
+        ]
+        : [{ type: 'UMUM', points: legacyTotal || 0 }];
+      entries.forEach(function (item) {
+        if (item.points > 0) result.push({
+          teamId: team.teamId, type: item.type, points: item.points
+        });
+      });
+      return result;
+    }, []);
     let result = { gelar: [] };
     if (awards.length && global.RekapHitung && typeof global.RekapHitung.hitung === 'function') {
       result = global.RekapHitung.hitung({

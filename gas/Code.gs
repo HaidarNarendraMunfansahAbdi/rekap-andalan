@@ -25,8 +25,8 @@
  *    - Klik Deploy -> New deployment -> Type: Web app
  *    - Execute as: Me (Saya)
  *    - Who has access: Anyone (Siapa saja)
- * 6. Salin Web app URL (/exec) ke WEB_APP_URL di file js/config.js, serta
- *    isi ROOT_FOLDER_ID, MASTER_INDEX_ID, dan TEMPLATE_DB_ID bila diperlukan.
+ * 6. Salin Web app URL (/exec) ke WEB_APP_URL di file js/config.js.
+ *    Simpan seluruh ID infrastruktur di Script Properties, bukan di frontend.
  * ============================================================================
  */
 
@@ -38,6 +38,10 @@ var TX_TTL_SEC = 21600;      // 6 jam cache idempotensi transaction_id
 var PIN_HASH_ITERATIONS = 12000;
 var PIN_HASH_MAX_ITERATIONS = 100000;
 var PIN_HASH_PREFIX = 'pbkdf2-sha256$';
+var LOGIN_FAILURE_LIMIT = 5;
+var LOGIN_FAILURE_WINDOW_SEC = 600;
+var LOGIN_LOCKOUT_SEC = 600;
+var LOGIN_FAILURE_MESSAGE = 'Kode Event, username, atau PIN salah.';
 
 var GET_WHITELIST = ['ping', 'listEvents', 'getDataState', 'getPublicLiveScore'];
 var POST_WHITELIST = [
@@ -145,7 +149,7 @@ var TEMPLATE_TABS = [
   },
   {
     name: 'Timer_Lapangan',
-    headers: ['No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai', 'Durasi_Detik', 'Penalti_Poin', 'Status'],
+    headers: ['No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai', 'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat', 'Penalti_Umum'],
     rows: []
   },
   {
@@ -449,23 +453,86 @@ function openMasterSheet_() {
   return sheet;
 }
 
+function masterHeaderKey_(value) {
+  return String(value == null ? '' : value).trim().toLowerCase();
+}
+
+function ensureMasterHeaders_(sheet) {
+  var lastColumn = sheet.getLastColumn();
+  var headers = lastColumn
+    ? sheet.getRange(1, 1, 1, lastColumn).getValues()[0].map(function (value) {
+      return String(value == null ? '' : value).trim();
+    })
+    : [];
+  var hasHeader = headers.some(function (value) { return value !== ''; });
+
+  if (!hasHeader) {
+    headers = MASTER_HEADERS.slice();
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else {
+    var known = Object.create(null);
+    headers.forEach(function (value) {
+      var key = masterHeaderKey_(value);
+      if (key) known[key] = true;
+    });
+    var missing = MASTER_HEADERS.filter(function (name) {
+      return !known[masterHeaderKey_(name)];
+    });
+    if (missing.length) {
+      sheet.getRange(1, lastColumn + 1, 1, missing.length).setValues([missing]);
+      headers = headers.concat(missing);
+    }
+  }
+
+  if (sheet.getFrozenRows && sheet.getFrozenRows() < 1) sheet.setFrozenRows(1);
+  return masterHeaderMap_(sheet);
+}
+
+function masterHeaderMap_(sheet) {
+  var width = sheet.getLastColumn();
+  var headers = width
+    ? sheet.getRange(1, 1, 1, width).getValues()[0].map(function (value) {
+      return String(value == null ? '' : value).trim();
+    })
+    : [];
+  var columns = Object.create(null);
+  headers.forEach(function (name, index) {
+    var key = masterHeaderKey_(name);
+    if (key && !Object.prototype.hasOwnProperty.call(columns, key)) columns[key] = index;
+  });
+  var missingRequired = MASTER_HEADERS.filter(function (name) {
+    return !Object.prototype.hasOwnProperty.call(columns, masterHeaderKey_(name));
+  });
+  if (missingRequired.length) {
+    throw new Error('Header MASTER_INDEX_EVENT tidak lengkap. Jalankan setupTemplateDatabase(): ' + missingRequired.join(', '));
+  }
+  return { headers: headers, columns: columns, width: headers.length };
+}
+
+function masterRowValue_(row, columns, name) {
+  var index = columns[masterHeaderKey_(name)];
+  return index == null ? '' : row[index];
+}
+
 function findEventMeta_(kodeEvent) {
   var target = String(kodeEvent || '').trim().toUpperCase();
   var sheet = openMasterSheet_();
+  var header = masterHeaderMap_(sheet);
   var values = sheet.getDataRange().getValues();
   for (var i = 1; i < values.length; i++) {
     var row = values[i];
-    if (String(row[0] || '').trim().toUpperCase() === target) {
+    if (String(masterRowValue_(row, header.columns, 'Kode_Event') || '').trim().toUpperCase() === target) {
+      var tanggal = masterRowValue_(row, header.columns, 'Tanggal');
       return {
         rowIndex: i + 1,
-        kodeEvent: String(row[0] || '').trim(),
-        namaEvent: String(row[1] || '').trim(),
-        penanggungjawab: String(row[2] || '').trim(),
-        instansi: String(row[3] || '').trim(),
-        tanggal: row[4] instanceof Date ? Utilities.formatDate(row[4], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(row[4] || ''),
-        status: String(row[5] || '').trim(),
-        spreadsheetId: String(row[6] || '').trim(),
-        folderId: String(row[7] || '').trim()
+        kodeEvent: String(masterRowValue_(row, header.columns, 'Kode_Event') || '').trim(),
+        namaEvent: String(masterRowValue_(row, header.columns, 'Nama_Event') || '').trim(),
+        penanggungjawab: String(masterRowValue_(row, header.columns, 'Penanggungjawab_Event') || '').trim(),
+        instansi: String(masterRowValue_(row, header.columns, 'Instansi_Penyelenggara_Event') || '').trim(),
+        tanggal: tanggal instanceof Date ? Utilities.formatDate(tanggal, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(tanggal || ''),
+        status: String(masterRowValue_(row, header.columns, 'Status') || '').trim(),
+        spreadsheetId: String(masterRowValue_(row, header.columns, 'Spreadsheet_ID_Event') || '').trim(),
+        folderId: String(masterRowValue_(row, header.columns, 'Folder_ID_Event') || '').trim()
       };
     }
   }
@@ -694,13 +761,69 @@ function appendAuditRow_(ss, username, peran, aksi, alasan, detail) {
 
 /* ==================== AUTENTIKASI (3 PERAN SPEC) ==================== */
 
+function loginFailureCacheKey_(username, kodeEvent) {
+  var identity = String(username || '').trim().toLowerCase() + '\u001f' +
+    String(kodeEvent || '').trim().toUpperCase();
+  return 'login_fail:' + sha256Hex_(identity);
+}
+
+function isLoginLocked_(cacheKey) {
+  return CacheService.getScriptCache().get(cacheKey) === 'LOCKED';
+}
+
+function auditLoginFailure_(ss, username) {
+  if (!ss) return;
+  try {
+    appendAuditRow_(ss, username, 'TIDAK_LOGIN', 'LOGIN_GAGAL', '', 'Kredensial tidak valid atau percobaan dikunci.');
+  } catch (error) {
+    Logger.log('Gagal mencatat percobaan login untuk "' + String(username || '') + '": ' + error.message);
+  }
+}
+
+function openEventForLoginAudit_(kodeEvent) {
+  if (!String(kodeEvent || '').trim() || String(kodeEvent).trim().toUpperCase() === 'PUSAT') return null;
+  try {
+    return openEventSpreadsheet_(kodeEvent);
+  } catch (error) {
+    Logger.log('Tidak dapat membuka event untuk audit login: ' + error.message);
+    return null;
+  }
+}
+
+function recordLoginFailure_(username, kodeEvent, ss) {
+  var cacheKey = loginFailureCacheKey_(username, kodeEvent);
+  if (String(kodeEvent || '').trim()) {
+    withScriptLock_(function () {
+      var cache = CacheService.getScriptCache();
+      var current = cache.get(cacheKey);
+      var failures = current === 'LOCKED' ? LOGIN_FAILURE_LIMIT : Number(current) || 0;
+      failures++;
+      cache.put(
+        cacheKey,
+        failures >= LOGIN_FAILURE_LIMIT ? 'LOCKED' : String(failures),
+        failures >= LOGIN_FAILURE_LIMIT ? LOGIN_LOCKOUT_SEC : LOGIN_FAILURE_WINDOW_SEC
+      );
+    });
+  }
+  auditLoginFailure_(ss, username);
+}
+
+function clearLoginFailures_(cacheKey) {
+  withScriptLock_(function () {
+    CacheService.getScriptCache().remove(cacheKey);
+  });
+}
+
 function handleLogin_(payload) {
   var kodeEvent = String((payload && payload.kodeEvent) || '').trim();
   var username = String((payload && payload.username) || '').trim();
   var pin = String((payload && payload.pin) || '').trim();
+  var failureKey = loginFailureCacheKey_(username, kodeEvent);
 
-  if (!username || !pin) {
-    return jsonResponse_(false, null, 'Username dan PIN wajib diisi.');
+  if (isLoginLocked_(failureKey)) {
+    var lockedEvent = openEventForLoginAudit_(kodeEvent);
+    auditLoginFailure_(lockedEvent && lockedEvent.ss, username);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
   }
 
   var cfg = getScriptConfig_();
@@ -712,6 +835,7 @@ function handleLogin_(payload) {
     username.toLowerCase() === cfg.SUPERADMIN_USER.toLowerCase() &&
     verifyPin_(pin, cfg.SUPERADMIN_PIN_HASH)
   ) {
+    clearLoginFailures_(failureKey);
     upgradeSuperAdminPinHash_(cfg.SUPERADMIN_PIN_HASH, pin);
     var saSession = {
       peran: 'SUPERADMIN',
@@ -730,17 +854,27 @@ function handleLogin_(payload) {
     }, null);
   }
 
-  if (!kodeEvent || kodeEvent.toUpperCase() === 'PUSAT') {
-    return jsonResponse_(false, null, 'Kode Event, Username, atau PIN salah.');
+  if (!username || !pin || !kodeEvent || kodeEvent.toUpperCase() === 'PUSAT') {
+    var incompleteEvent = openEventForLoginAudit_(kodeEvent);
+    recordLoginFailure_(username, kodeEvent, incompleteEvent && incompleteEvent.ss);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
   }
 
-  var opened = openEventSpreadsheet_(kodeEvent);
+  var opened;
+  try {
+    opened = openEventSpreadsheet_(kodeEvent);
+  } catch (error) {
+    Logger.log('Login gagal membuka event "' + kodeEvent + '": ' + error.message);
+    recordLoginFailure_(username, kodeEvent, null);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
+  }
   var ov = parseOverviewRaw_(opened.ss);
 
   // 2. Cek Penyelenggara Utama & Tambahan
   var pUser = String(ov.Penyelenggara_Username || '').trim();
   var pHash = String(ov.Penyelenggara_PIN_Hash || '').trim();
   if (pUser && pHash && username.toLowerCase() === pUser.toLowerCase() && verifyPin_(pin, pHash)) {
+    clearLoginFailures_(failureKey);
     upgradeOrganizerPinHash_(opened.ss, pUser, pHash, pin);
     var pSession = {
       peran: 'PENYELENGGARA',
@@ -764,6 +898,7 @@ function handleLogin_(payload) {
     var exUser = String(ex && ex.username || '').trim();
     var exHash = String(ex && ex.pinHash || '').trim();
     if (exUser && exHash && exUser.toLowerCase() === username.toLowerCase() && verifyPin_(pin, exHash)) {
+      clearLoginFailures_(failureKey);
       upgradeOrganizerPinHash_(opened.ss, exUser, exHash, pin);
       var exSession = {
         peran: 'PENYELENGGARA',
@@ -785,6 +920,7 @@ function handleLogin_(payload) {
     var jStatus = String(jr[6] || 'Aktif').trim().toUpperCase();
     if (jUser && jHash && jStatus !== 'NONAKTIF' &&
         jUser.toLowerCase() === username.toLowerCase() && verifyPin_(pin, jHash)) {
+      clearLoginFailures_(failureKey);
       upgradeJuriPinHash_(opened.ss, jUser, jHash, pin);
       var jSlot = Number(jr[0]) || (j + 1);
       var jSession = {
@@ -801,7 +937,8 @@ function handleLogin_(payload) {
     }
   }
 
-  return jsonResponse_(false, null, 'Kode Event, Username, atau PIN salah.');
+  recordLoginFailure_(username, kodeEvent, opened.ss);
+  return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
 }
 
 function upgradeSuperAdminPinHash_(expectedHash, pin) {
@@ -955,20 +1092,24 @@ function buildPublicEventDetail_(meta) {
 
 function handleListEvents_(payload) {
   var sheet = openMasterSheet_();
+  var header = masterHeaderMap_(sheet);
   var values = sheet.getDataRange().getValues();
   var events = [];
   var metas = [];
   for (var i = 1; i < values.length; i++) {
     var r = values[i];
-    if (!String(r[0] || '').trim()) continue;
+    var kodeEvent = String(masterRowValue_(r, header.columns, 'Kode_Event') || '').trim();
+    if (!kodeEvent) continue;
+    var tanggal = masterRowValue_(r, header.columns, 'Tanggal');
     var meta = {
-      kodeEvent: String(r[0] || '').trim(),
-      namaEvent: String(r[1] || '').trim(),
-      penanggungjawab: String(r[2] || '').trim(),
-      instansi: String(r[3] || '').trim(),
-      tanggal: r[4] instanceof Date ? Utilities.formatDate(r[4], Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(r[4] || ''),
-      status: String(r[5] || '').trim(),
-      spreadsheetId: String(r[6] || '').trim()
+      kodeEvent: kodeEvent,
+      namaEvent: String(masterRowValue_(r, header.columns, 'Nama_Event') || '').trim(),
+      penanggungjawab: String(masterRowValue_(r, header.columns, 'Penanggungjawab_Event') || '').trim(),
+      instansi: String(masterRowValue_(r, header.columns, 'Instansi_Penyelenggara_Event') || '').trim(),
+      tanggal: tanggal instanceof Date ? Utilities.formatDate(tanggal, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(tanggal || ''),
+      status: String(masterRowValue_(r, header.columns, 'Status') || '').trim(),
+      spreadsheetId: String(masterRowValue_(r, header.columns, 'Spreadsheet_ID_Event') || '').trim(),
+      folderId: String(masterRowValue_(r, header.columns, 'Folder_ID_Event') || '').trim()
     };
     metas.push(meta);
     events.push({
@@ -1057,10 +1198,18 @@ function handleCreateEvent_(payload) {
       ovSheet.getRange(1, 1, overviewRows.length, 2).setValues(overviewRows);
 
       var master = openMasterSheet_();
+      var masterHeader = masterHeaderMap_(master);
       var nextRow = master.getLastRow() + 1;
-      master.getRange(nextRow, 1, 1, 8).setValues([[
-        kodeEvent, namaEvent, pj, instansi, tanggal, status, dbCopy.getId(), eventFolder.getId()
-      ]]);
+      var masterRow = Array(masterHeader.width).fill('');
+      masterRow[masterHeader.columns[masterHeaderKey_('Kode_Event')]] = kodeEvent;
+      masterRow[masterHeader.columns[masterHeaderKey_('Nama_Event')]] = namaEvent;
+      masterRow[masterHeader.columns[masterHeaderKey_('Penanggungjawab_Event')]] = pj;
+      masterRow[masterHeader.columns[masterHeaderKey_('Instansi_Penyelenggara_Event')]] = instansi;
+      masterRow[masterHeader.columns[masterHeaderKey_('Tanggal')]] = tanggal;
+      masterRow[masterHeader.columns[masterHeaderKey_('Status')]] = status;
+      masterRow[masterHeader.columns[masterHeaderKey_('Spreadsheet_ID_Event')]] = dbCopy.getId();
+      masterRow[masterHeader.columns[masterHeaderKey_('Folder_ID_Event')]] = eventFolder.getId();
+      master.getRange(nextRow, 1, 1, masterHeader.width).setValues([masterRow]);
 
       appendAuditRow_(ss, session.username, session.peran, 'CREATE_EVENT', 'Inisialisasi event baru', kodeEvent);
 
@@ -1897,6 +2046,44 @@ function timerConfig_(ss, overview) {
   };
 }
 
+function timerHeaderKey_(value) {
+  return String(value == null ? '' : value).trim().toLowerCase();
+}
+
+function ensureTimerPenaltyColumns_(sheet) {
+  var required = [
+    'No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai',
+    'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat', 'Penalti_Umum'
+  ];
+  var width = sheet.getLastColumn();
+  var headers = width
+    ? sheet.getRange(1, 1, 1, width).getValues()[0].map(function (value) {
+      return String(value == null ? '' : value).trim();
+    })
+    : [];
+  if (!headers.some(function (value) { return value !== ''; })) {
+    headers = required.slice();
+    sheet.getRange(1, 1, 1, headers.length).setValues([headers]);
+  } else {
+    var known = Object.create(null);
+    headers.forEach(function (value) {
+      var key = timerHeaderKey_(value);
+      if (key) known[key] = true;
+    });
+    var missing = required.filter(function (name) { return !known[timerHeaderKey_(name)]; });
+    if (missing.length) {
+      sheet.getRange(1, width + 1, 1, missing.length).setValues([missing]);
+      headers = headers.concat(missing);
+    }
+  }
+  var columns = Object.create(null);
+  headers.forEach(function (name, index) {
+    var key = timerHeaderKey_(name);
+    if (key && !Object.prototype.hasOwnProperty.call(columns, key)) columns[key] = index;
+  });
+  return { headers: headers, columns: columns, width: headers.length };
+}
+
 function handleSaveTimerLapangan_(payload) {
   var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA']);
   var kodeEvent = assertEventScope_(session, payload.kodeEvent || session.kodeEvent);
@@ -1905,10 +2092,14 @@ function handleSaveTimerLapangan_(payload) {
   var status = String(payload.status || '').trim().toUpperCase();
   var startAt = String(payload.waktuMulai || '').trim();
   var stopAt = String(payload.waktuSelesai || '').trim();
-  var manualPenalty = Number(payload.penaltiManual);
+  var manualPenaltyPeringkat = Number(payload.penaltiPeringkatManual == null ? 0 : payload.penaltiPeringkatManual);
+  var manualPenaltyUmum = Number(payload.penaltiUmumManual == null
+    ? (payload.penaltiManual == null ? 0 : payload.penaltiManual)
+    : payload.penaltiUmumManual);
   var alasan = String(payload.alasan || '').trim();
   if (!jenjang || !noTampil || ['BELUM', 'BERJALAN', 'SELESAI', 'DQ'].indexOf(status) === -1 ||
-      !isFinite(manualPenalty) || manualPenalty < 0) {
+      !isFinite(manualPenaltyPeringkat) || manualPenaltyPeringkat < 0 ||
+      !isFinite(manualPenaltyUmum) || manualPenaltyUmum < 0) {
     return jsonResponse_(false, null, 'Status timer dan data penalti tidak valid.');
   }
   var startMs = startAt ? Date.parse(startAt) : NaN;
@@ -1935,30 +2126,56 @@ function handleSaveTimerLapangan_(payload) {
         : 0;
       var config = timerConfig_(opened.ss, overview);
       var overtimePenalty = Math.max(0, duration - config.maxSeconds) * config.overtimeRate;
-      var totalPenalty = manualPenalty + overtimePenalty;
+      var totalPenaltyPeringkat = manualPenaltyPeringkat;
+      var totalPenaltyUmum = manualPenaltyUmum + overtimePenalty;
+      var totalPenalty = totalPenaltyPeringkat + totalPenaltyUmum;
       var sheet = opened.ss.getSheetByName('Timer_Lapangan');
       if (!sheet) throw new Error('Tab Timer_Lapangan tidak ditemukan.');
+      var timerHeader = ensureTimerPenaltyColumns_(sheet);
       var current = readTabRaw_(sheet);
       var targetRow = 0;
       current.rows.forEach(function (row, index) {
-        if (String(row[0] || '').trim() === noTampil &&
-            String(row[2] || '').trim() === jenjang) targetRow = index + 2;
+        if (String(row[timerHeader.columns[timerHeaderKey_('No_Tampil')]] || '').trim() === noTampil &&
+            String(row[timerHeader.columns[timerHeaderKey_('Jenjang')]] || '').trim() === jenjang) {
+          targetRow = index + 2;
+        }
       });
       var name = participant.namaTim || participant.sekolah || noTampil;
-      var values = [[noTampil, safeSheetText_(name), jenjang, startAt, stopAt, duration, totalPenalty, status]];
-      if (targetRow) sheet.getRange(targetRow, 1, 1, 8).setValues(values);
-      else sheet.getRange(sheet.getLastRow() + 1, 1, 1, 8).setValues(values);
+      var values = Array(timerHeader.width).fill('');
+      if (targetRow) {
+        values = sheet.getRange(targetRow, 1, 1, timerHeader.width).getValues()[0];
+      }
+      values[timerHeader.columns[timerHeaderKey_('No_Tampil')]] = noTampil;
+      values[timerHeader.columns[timerHeaderKey_('Nama_Tim')]] = safeSheetText_(name);
+      values[timerHeader.columns[timerHeaderKey_('Jenjang')]] = jenjang;
+      values[timerHeader.columns[timerHeaderKey_('Waktu_Mulai')]] = startAt;
+      values[timerHeader.columns[timerHeaderKey_('Waktu_Selesai')]] = stopAt;
+      values[timerHeader.columns[timerHeaderKey_('Durasi_Detik')]] = duration;
+      values[timerHeader.columns[timerHeaderKey_('Penalti_Poin')]] = totalPenalty;
+      values[timerHeader.columns[timerHeaderKey_('Status')]] = status;
+      values[timerHeader.columns[timerHeaderKey_('Penalti_Peringkat')]] = totalPenaltyPeringkat;
+      values[timerHeader.columns[timerHeaderKey_('Penalti_Umum')]] = totalPenaltyUmum;
+      var writeRow = targetRow || sheet.getLastRow() + 1;
+      sheet.getRange(writeRow, 1, 1, timerHeader.width).setValues([values]);
       appendAuditRow_(
         opened.ss,
         session.username,
         session.peran,
         isFinal ? 'REVISI_TIMER_LAPANGAN' : 'SIMPAN_TIMER_LAPANGAN',
         alasan,
-        noTampil + '|' + jenjang + '|durasi=' + duration + '|penalti_manual=' + manualPenalty +
-          '|penalti_waktu=' + overtimePenalty + '|status=' + status
+        noTampil + '|' + jenjang + '|durasi=' + duration + '|penalti_peringkat=' + manualPenaltyPeringkat +
+          '|penalti_umum_manual=' + manualPenaltyUmum + '|penalti_waktu=' + overtimePenalty + '|status=' + status
       );
       invalidatePublicCache_(kodeEvent);
-      return { noTampil: noTampil, jenjang: jenjang, durasi: duration, penaltiPoin: totalPenalty, status: status };
+      return {
+        noTampil: noTampil,
+        jenjang: jenjang,
+        durasi: duration,
+        penaltiPoin: totalPenalty,
+        penaltiPeringkat: totalPenaltyPeringkat,
+        penaltiUmum: totalPenaltyUmum,
+        status: status
+      };
     });
   });
   return jsonResponse_(true, result, null);
@@ -3247,13 +3464,21 @@ function upsertOverviewKeys_(sheet, updates) {
 
 function syncMasterIdentity_(meta, fields) {
   var sheet = openMasterSheet_();
-  var row = sheet.getRange(meta.rowIndex, 1, 1, 8).getValues()[0];
-  if (fields.namaEvent != null) row[1] = fields.namaEvent;
-  if (fields.penanggungjawab != null) row[2] = fields.penanggungjawab;
-  if (fields.instansi != null) row[3] = fields.instansi;
-  if (fields.tanggal != null) row[4] = fields.tanggal;
-  if (fields.status != null) row[5] = fields.status;
-  sheet.getRange(meta.rowIndex, 1, 1, 8).setValues([row]);
+  var header = masterHeaderMap_(sheet);
+  var row = sheet.getRange(meta.rowIndex, 1, 1, header.width).getValues()[0];
+  var fieldsByHeader = {
+    Nama_Event: fields.namaEvent,
+    Penanggungjawab_Event: fields.penanggungjawab,
+    Instansi_Penyelenggara_Event: fields.instansi,
+    Tanggal: fields.tanggal,
+    Status: fields.status
+  };
+  Object.keys(fieldsByHeader).forEach(function (name) {
+    if (fieldsByHeader[name] != null) {
+      row[header.columns[masterHeaderKey_(name)]] = fieldsByHeader[name];
+    }
+  });
+  sheet.getRange(meta.rowIndex, 1, 1, header.width).setValues([row]);
 }
 
 function applyJuriRoster_(ss, juriList) {
@@ -3620,14 +3845,14 @@ function setupTemplateDatabase() {
     var masterSs = SpreadsheetApp.create('MASTER_INDEX_EVENT');
     var masterSh = masterSs.getSheets()[0];
     masterSh.setName('MASTER_INDEX_EVENT');
-    masterSh.getRange(1, 1, 1, MASTER_HEADERS.length).setValues([MASTER_HEADERS]);
-    masterSh.setFrozenRows(1);
     masterId = masterSs.getId();
     props.setProperty('MASTER_INDEX_ID', masterId);
     if (rootFolder) {
       DriveApp.getFileById(masterId).moveTo(rootFolder);
     }
   }
+
+  ensureMasterHeaders_(openMasterSheet_());
 
   Logger.log('TEMPLATE_DB_ID = ' + templateId);
   Logger.log('MASTER_INDEX_ID = ' + masterId);

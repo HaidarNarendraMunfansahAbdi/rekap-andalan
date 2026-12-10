@@ -1,0 +1,175 @@
+# REKAP ANDALAN — SPEC FINAL (BAGIAN 1–6)
+
+## 1. Tujuan dan Batasan
+
+Rekap Andalan adalah aplikasi web untuk mengelola event LKBB multi-event dan multi-jenjang (`SD/MI`, `SMP/MTs`, `SMA/SMK/MA`, `Purna/Umum`) dari pembuatan event hingga rekap juara dan Live Score.
+
+- `.clinerules` adalah sumber kebenaran. Implementasikan hanya peran, layar, alur, dan teknologi yang tercantum di sini.
+- Jangan menambah fitur, halaman, tab, peran, library, framework, bundler, TypeScript, atau backend di luar SPEC.
+- Pertahankan fitur yang sudah berjalan kecuali diminta untuk menghapus atau menggantinya.
+- Semua teks antarmuka berbahasa Indonesia. Gunakan struktur modular, satu tanggung jawab per file, serta komentar singkat hanya untuk bagian yang tidak jelas.
+- Bila aturan perilaku belum ditentukan, pilih opsi paling sederhana dan catat sebagai asumsi terbuka; jangan menganggap pilihan itu sebagai aturan final.
+
+## 2. Stack, Penyimpanan, dan Aturan Bersama
+
+- Frontend: HTML5, CSS3 responsif mobile-first, dan Vanilla JavaScript ES6+.
+- Hosting: GitHub Pages dari root repository.
+- Penyimpanan lokal dan antrean offline: IndexedDB melalui `RekapDB`.
+- Backend: Google Apps Script Web App (`doGet`/`doPost`), memakai `LockService` untuk operasi tulis yang perlu atomik.
+- Data dan berkas: Google Sheets dan Google Drive.
+- CDN yang diizinkan saja: SheetJS, SweetAlert2, dan pdf-lib.
+- `WEB_APP_URL` boleh berada di frontend. `ROOT_FOLDER_ID`, `MASTER_INDEX_ID`, `TEMPLATE_DB_ID`, PIN, pepper, dan rahasia lain hanya di Script Properties/server.
+- Database event memakai tab: `Overview`, `Daftar_Juri`, `Peserta`, `Aspek_Penilaian`, `Rubrik_Aba_Aba`, `Waktu_Penalti`, `Kejuaraan`, `Timer_Lapangan`, dan `Audit_Log`; hasil tambahan memakai `OLAH_DATA_[JENJANG]`, `RANKING_[JENJANG]`, dan `TIM_[JENJANG]_[NO_TAMPIL]`.
+- Tulis matriks Sheets dengan batch `setValues()` dan hindari menimpa data slot Juri lain. Setiap perubahan resmi/administratif yang diwajibkan SPEC dicatat di `Audit_Log`.
+- Render dinamis harus meng-escape teks pengguna. PIN disimpan sebagai hash di server dan tidak pernah dikirim ke respons publik.
+- Saat membuka event, tampilkan cache IndexedDB terlebih dahulu, lalu segarkan dari `getDataState`. Kiriman offline memakai `transaction_id`, dikirim ulang tanpa duplikasi, dan diproses sesuai antrean.
+
+## 3. Peran dan Hak Akses
+
+Hanya ada tiga peran:
+
+1. **Super Admin** — membuat dan memilih event, mengelola akun Penyelenggara, mengubah konfigurasi global event, membuka kunci kiriman Juri, mengubah metode Digital/Kertas, dan melakukan revisi resmi dengan alasan wajib.
+2. **Penyelenggara (xxx)** — bekerja hanya pada event miliknya; mengelola data event, peserta, Juri, pengaturan, input manual, timer, dan rekap sesuai status kunci. Tidak melihat atau menggunakan aksi revisi resmi Super Admin.
+3. **Juri (JJJ)** — mengakses layar penilaian saja; hanya melihat peserta pada jenjang/aspek tugasnya. Tidak melihat skor Juri lain, klasemen, atau administrasi.
+
+Semua pembatasan peran dan cakupan event ditegakkan di GAS, bukan hanya dengan menyembunyikan kontrol di frontend. Tidak ada peran Admin, Operator, Timer, atau Petugas Lapangan terpisah.
+
+## 4. Navigasi dan Shell Aplikasi
+
+- `dashboard.html` mempunyai satu bar atas selebar viewport, tanpa sidebar dan tanpa utility-bar/header bertingkat.
+- Untuk Super Admin dan Penyelenggara, bar memuat nama singkat event; lima tab bernama persis **Overview Lomba**, **Peserta & Petugas**, **Setting Nilai dan Juara**, **Rekapitulasi Nilai**, dan **Rekap Juara**; pemilih cepat hanya untuk jenjang aktif event (`SD/MI`, `SMP/MTs`, `SMA/SMK/MA`, `Purna/Umum`); indikator sinkronisasi dari `RekapDB.mountIndicator`; saklar kerapatan **Rapat/Lega**; dan tombol **Keluar**.
+- Super Admin memperoleh pemilih event. Penyelenggara terkunci ke event miliknya.
+- Pada layar sempit, tab/jenjang dapat digeser horizontal dan tidak membuat halaman overflow.
+- Mode Juri tidak menampilkan lima tab maupun menu administrasi. Gunakan top bar ringkas berisi event, nama Juri, panduan cepat tiga langkah, dan indikator sinkronisasi.
+- Timer dan pelanggaran lapangan adalah panel Tab 4, bukan layar atau peran terpisah.
+
+## 5. Halaman dan Perilaku
+
+### Landing dan data event
+
+- Landing publik menampilkan identitas event, jenjang aktif, status/progres yang memang tersedia, serta satu alur login.
+- Perubahan identitas event tercermin di landing dan header. Live Score publik hanya membaca data melalui action GAS read-only; server menolak data ketika Freeze aktif.
+
+### Tab 1 — Overview Lomba
+
+- Form identitas: Nama Event, Penanggung Jawab, Instansi, Venue, dan Tanggal.
+- Upload Logo Penyelenggara dan Pamflet Lomba ke folder event di Drive melalui GAS; kompres di klien dan batasi ukuran berkas.
+- Atur jenjang/divisi aktif, nama Juri dan status aktif/nonaktif, serta Live Rank atau Freeze Klasemen.
+- Siklus status event: Persiapan → Aktif → Penilaian Selesai → Hasil Disahkan → Diarsipkan.
+- Checklist kesiapan berasal dari data nyata, termasuk peserta, Juri, validitas form nilai, dan SELISIH target.
+- Sediakan salin tautan Live Score. Super Admin dapat membuat event baru dengan data identitas dan Penyelenggara awal.
+
+### Tab 2 — Peserta & Petugas
+
+- Kelola peserta per jenjang: No. Tampil, Nama Sekolah/Tim, Nama Pelatih, dan No. WA Pelatih; dukung tambah, ubah, hapus, dan impor Excel/CSV melalui SheetJS.
+- Nomor tampil harus unik per jenjang. Aksi **Acak Nomor Urut Tampil** memakai pengacakan adil, konfirmasi sebelum menimpa, animasi singkat, dan catatan Audit_Log.
+- Super Admin saja yang mengelola akun Penyelenggara.
+- Kelola akun Juri: username, PIN 4–6 digit, nama, jenjang, status, dan penugasan satu atau beberapa aspek yang bersumber dari Tab 3A. Username unik per event; hash PIN dibuat di server.
+- Tabel peserta mempertahankan kolom No. Tampil/Nama Sekolah di kiri dan header di atas saat digulir.
+
+### Tab 3 — Setting Nilai dan Juara
+
+#### Sub-Tab 3A: Form Nilai Lomba
+
+- Atur aspek per jenjang: tambah, ubah, urutkan, bobot, jumlah Juri, butir aba-aba, dan kategori/sub-materi.
+- Tipe `TOMBOL` memakai 5–9 kolom kartu skor berkode warna dan Auto-Step; tipe `MANUAL` memakai input angka untuk Vote Like IG.
+- Tampilkan Target Pagu, Total Terpakai, dan SELISIH; selisih nol berwarna Emerald, selain nol Coral Red.
+- Impor Excel/CSV tanpa merged cells. Kolom A menggunakan penanda angka, `SUB`, `END`/`TOTAL`; kesalahan dilaporkan dengan nomor baris.
+- Salin template antar-jenjang/event. Atur batas waktu, tarif penalti kelebihan detik, dan daftar Penalti Peringkat serta Penalti Umum secara terpisah.
+- Cetak lembar Juri OMR F4/A4 dengan empat penanda sudut hitam. Helper `printSheet(htmlNode, {paper:'F4'|'A4'})` memakai ukuran F4 215×330 mm atau A4 210×297 mm, latar putih, kop logo, dan garis tabel Navy tipis.
+- Simpan konfigurasi ke `Aspek_Penilaian`, `Rubrik_Aba_Aba`, dan `Waktu_Penalti` melalui batch `setValues()`.
+
+#### Sub-Tab 3B: Pengaturan Kejuaraan
+
+- Buat gelar bebas; sediakan gelar umum seperti Utama, Harapan, Madya, Bina, Juara Umum, Best Kategori, Best Sub-Materi, dan Juara Favorit.
+- Dynamic Award Mapping memilih aspek utuh atau sub-materi tertentu.
+- Tiap gelar memilih Tanpa Potongan, Penalti Peringkat, atau Penalti Umum; atur prioritas Tie-Breaker dan urutan pembacaan MC.
+- Simpan ke tab `Kejuaraan`.
+- Mesin hitung murni tanpa DOM menghitung total per Juri/aspek, penalti, nilai bersih per gelar, dan peringkat bertingkat. Nilai bantu Tie-Breaker tidak tampil di tabel, cetakan, atau Live Score.
+- **Belum dikunci tanpa persetujuan:** agregasi nilai antar-Juri (jumlah atau rata-rata) serta perlakuan DQ. Jangan mengubah asumsi perhitungan ini sebagai keputusan SPEC tanpa persetujuan.
+- Sediakan sepuluh kasus uji mesin hitung: total per Juri/aspek; pemetaan aspek dan sub-materi; tanpa potongan; Penalti Peringkat; Penalti Umum; seri dua tim yang terpecahkan; seri dua tim yang tetap seri; seri tiga tim berjenjang; DQ; dan keluaran tanpa angka bantu Tie-Breaker.
+
+### Layar Juri (mode dashboard)
+
+- Pilih hanya peserta pada jenjang dan aspek tugas. Sediakan nomor tampil/status serta tombol pindah aspek bila ada lebih dari satu tugas.
+- Kartu skor per butir menampilkan nomor/nama, kriteria opsional, kontrol sentuh minimal 48×48 px, dan keadaan terpilih yang kontras. MANUAL menggunakan angka dengan pemisah ribuan.
+- Setiap perubahan menyimpan draf ke IndexedDB. Pulihkan draf setelah muat ulang.
+- Bar bawah menampilkan total sementara, mini-map butir, filter butir kosong, dan **Simpan & Kirim**.
+- Pengiriman hanya valid jika semua butir terisi; simpan lokal terlebih dahulu, antrekan transaksi idempoten, kunci tim untuk slot Juri tersebut, lalu pindah ke nomor berikutnya.
+- Penulisan server hanya ke kolom/slot Juri yang berwenang dan memakai lock. Pembukaan kunci hanya Super Admin melalui Tab 4.
+- Mendukung operasi luring sekurangnya 30 menit dengan pemulihan setelah muat ulang, tanpa kiriman duplikat dan dengan urutan benar.
+- Navigasi keyboard pada Tab 4 mendukung Panah, Enter, dan Tab; target sentuh minimal 48×48 px.
+
+### Tab 4 — Rekapitulasi Nilai
+
+- Matriks tim × Juri menampilkan lengkap/draf atau perlu cek OMR/masalah dengan status warna Emerald/Amber/Coral dan Soft Claim berumur singkat.
+- Tiga jalur nilai: Juri Online, Pemindai OMR, dan Input Manual Penyelenggara; sediakan input massal untuk kategori MANUAL.
+- Panel Stopwatch Timer dan Pelanggaran Lapangan/DP: pilih tim, mulai/berhenti/reset, durasi, penalti kelebihan waktu, penalti manual, dan DQ. Perbarui baris tim di `Timer_Lapangan`, jangan menghapus seluruh tab.
+- Penalti Peringkat dan Penalti Umum disimpan terpisah agar aturan potongan tiap gelar di Tab 3B diterapkan tepat.
+- Super Admin saja dapat alih metode Digital/Kertas, membuka kunci, melihat Audit Log, dan merevisi nilai resmi dengan alasan wajib. Penyelenggara tidak mendapat aksi revisi resmi.
+- Validasi Final mengunci tim; sesudahnya revisi hanya oleh Super Admin. GAS wajib menegakkan aturan ini.
+
+### Pemindai OMR
+
+- Gunakan HTML5 Canvas tanpa library OMR eksternal; dukung kamera atau unggah foto, empat sudut, koreksi perspektif, pembacaan bubble, dan kartu hasil yang dapat dikoreksi manual.
+- Bubble meragukan ditandai Amber/perlu cek OMR. Foto bukti dapat diunggah ke folder event.
+- Simpan hasil melalui jalur submit nilai Juri yang sama: transaction ID, lock, audit, dan pencegahan duplikasi.
+- Validasi akurasi memakai tiga foto contoh dan laporkan hasilnya; jangan mengklaim akurasi sebelum pengujian dilakukan.
+
+### Tab 5 — Rekap Juara
+
+- Tampilkan klasemen dan matriks rinci per jenjang; No. Tampil dan Nama Sekolah sticky kiri; tanpa angka bantu desimal Tie-Breaker.
+- Generator Live Score mengatur kolom, urutan kolom, dan urutan baris; konfigurasi dibawa pada parameter tautan dan dibaca oleh `livescore.js`.
+- Generator Cue Card membacakan urutan dari peringkat terbawah menuju Juara 1/Juara Umum, mengikuti urutan MC Tab 3B; tampilkan dan cetak.
+- Cetak Berita Acara Juara dan Cue Card F4/A4 memakai `printSheet`.
+- Ekspor rinci ke Google Sheets (`OLAH_DATA_[JENJANG]`, `RANKING_[JENJANG]`, `TIM_[JENJANG]_[NO_TAMPIL]`) dengan batch `setValues()` dan simpan ke Drive.
+- Buat PDF rincian skor per butir/Juri beserta timer, penalti, dan kontak pelatih; sediakan tautan bantu WhatsApp, opsi F4/A4, dan simpan ke Drive. Sediakan Backup Database Event.
+
+### Live Score publik
+
+- Tema Deep Navy `#0D1B2A`, kontras tinggi, header logo/nama event/instansi.
+- Papan dua kolom tanpa gulir pada layar lebar; skala sesuai jumlah tim. Sorot juara 1–3 dan tampilkan perubahan peringkat ▲/▼ dari data sebelumnya.
+- Terapkan konfigurasi kolom dan urutan baris dari URL. Jangan tampilkan nilai bantu Tie-Breaker.
+- Polling hemat kuota setiap 15–30 detik; berhenti saat Freeze aktif dan tampilkan pesan pembekuan. Penolakan data Freeze wajib dilakukan di GAS.
+
+### Kriteria kualitas dan rilis
+
+- Uji sinkronisasi offline 30 menit, 10 Juri menyimpan bersamaan, dan tidak ada nilai hilang/duplikat/tertukar.
+- Ukur penulisan blok matriks <1 detik dan render 100 tim lancar pada ponsel menengah.
+- Periksa keluaran cetak F4/A4 agar tidak terpotong; uji kontras di lapangan dan aksesibilitas keyboard.
+- Checklist rilis mencakup domain uji `.my.id` menuju `.id`, DNS/CNAME GitHub Pages, konfigurasi/deploy GAS, dan pemeriksaan pra-event.
+- Catat bug dan asumsi terbuka di `CHECKLIST-RILIS.md`; jangan menandai tes eksternal selesai hanya berdasarkan mock lokal.
+
+## 6. Struktur File Repository (root GitHub Pages)
+
+Jangan membuat file aplikasi di luar daftar ini tanpa permintaan eksplisit.
+
+```text
+/
+├── .clinerules
+├── CHECKLIST-RILIS.md
+├── index.html
+├── dashboard.html
+├── livescore.html
+├── manifest.json
+├── sw.js
+├── css/
+│   └── style.css
+├── js/
+│   ├── config.js
+│   ├── db-sync.js
+│   ├── api.js
+│   ├── landing.js
+│   ├── auth.js
+│   ├── tab-overview.js
+│   ├── tab-peserta.js
+│   ├── tab-setting.js
+│   ├── omr-scanner.js
+│   ├── tab-rekap-nilai.js
+│   ├── tab-rekap-juara.js
+│   └── livescore.js
+└── gas/
+    └── Code.gs
+```
+
+`config.js` hanya menyimpan URL Web App GAS dan konfigurasi frontend non-rahasia; ID Drive/Sheets dan rahasia berada di Script Properties. Timer adalah bagian Tab 4, bukan halaman atau file terpisah. `AUDIT.md` bukan artefak SPEC; gunakan checklist rilis yang diminta.

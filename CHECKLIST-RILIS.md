@@ -4,6 +4,10 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 
 ## Pemeriksaan lokal
 
+- [x] GitHub Pages menyajikan aset dari root secara relatif; validasi lokal semua referensi HTML/manifest berhasil setelah pemindahan.
+- [x] Mock master index: find/list/create/sync tetap benar saat kolom diurutkan ulang/ditambah; helper setup menambahkan header hilang di kanan tanpa menimpa isi lama.
+- [x] Mock login: lima kegagalan mengunci kombinasi username/event 600 detik; PIN salah, event tak dikenal, dan akun terkunci menerima pesan sama; Audit_Log tidak memuat PIN.
+- [x] Uji timer/mesin juara dengan mock: penyimpanan menambah kolom tipe tanpa menghapus baris lama, menyimpan total terpisah, dan Penalti Peringkat/Umum/tanpa potongan/fallback lama menghasilkan nilai sesuai mode gelar.
 - [x] Antrean IndexedDB: 10 slot Juri × 10 kiriman, perangkat offline, state antrean dibuka ulang pada halaman lain, waktu dimajukan 30 menit, lalu online. Mock penerima menerima 100/100 kiriman satu kali, urutan FIFO terjaga, tidak ada POST saat offline.
 - [x] Tab Rekap pada viewport 390 × 844 dengan simulasi CPU 4×: 100 tim dan 10 slot Juri dirender dalam sekitar 90 ms. Ini simulasi browser desktop, bukan pengukuran ponsel menengah.
 - [x] Kartu nilai Tab 4: Panah berpindah nilai, Enter memilih, Tab menuju kontrol berikutnya; target tombol terukur 48 × 48 px.
@@ -37,7 +41,7 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 - [ ] Atur Super Admin dengan kredensial produksi; jangan gunakan PIN contoh/default.
 - [ ] Pastikan akun lama berhasil login atau reset PIN; hash SHA-256 lama baru dimigrasikan ke PBKDF2 setelah autentikasi berhasil.
 - [ ] Deploy versi GAS terbaru sebagai Web App, **Execute as: Me** dan akses **Anyone**; tinjau log eksekusi setelah tes.
-- [ ] Perbarui `WEB_APP_URL` dan ID infrastruktur di `js/config.js`; pastikan tidak ada token/PIN di konfigurasi statis.
+- [ ] Perbarui hanya `WEB_APP_URL` di `js/config.js`; simpan seluruh ID infrastruktur di Script Properties, bukan di frontend.
 - [ ] Uji login tiga peran, batas event/jenjang, simpan nilai Juri, idempotensi `transaction_id`, Freeze Live Score, ekspor, dan akses Drive dengan akun uji.
 
 ## Checklist pra-event
@@ -53,7 +57,10 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 ## Bug dan asumsi terbuka
 
 - **Migrasi hash PIN:** hash baru menggunakan PBKDF2-HMAC-SHA256 dengan salt acak dan pepper Script Properties. Hash lama kompatibel untuk login dan ditingkatkan setelah autentikasi sukses; akun yang belum login/reset masih memakai hash SHA-256 cepat. Verifikasi aktual di deployment GAS belum dilakukan. PIN 4–6 digit tetap memiliki ruang tebakan terbatas; lindungi akses GAS/Script Properties dan pantau percobaan login.
-- **SPEC sumber kebenaran belum sinkron:** `.clinerules` di repo hanya memuat bagian awal dan masih menyebut arsitektur/peran lama. Selaraskan dengan SPEC final bagian 4–6 sebelum rilis.
+- **Asumsi penalti timer:** penalti otomatis kelebihan waktu dikategorikan sebagai Penalti Umum; penalti manual dapat disimpan ke masing-masing kategori. Konfirmasi kategori denda waktu ini sebelum event pertama karena SPEC tidak menetapkannya secara eksplisit.
+- **Asumsi batas login:** penghitung kegagalan berumur 10 menit; setelah lima kegagalan, lockout berlangsung 10 menit. Pastikan perilaku ini sesuai kebijakan panitia.
+- **Audit login event tidak dikenal:** kegagalan tetap dihitung dan mendapat respons generik, tetapi tidak dapat ditulis ke `Audit_Log` event karena event tersebut tidak ada atau databasenya tidak dapat dibuka.
+- **Migrasi Timer_Lapangan:** baris lama tanpa kolom penalti terpisah ditafsirkan sebagai Penalti Umum; penyimpanan berikutnya menambahkan kolom Penalti Peringkat/Umum tanpa menghapus kolom lama.
 - **Belum diuji pada layanan nyata:** URL/deployment GAS, Google Sheets, Drive, 10 akun Juri serentak, batas <1 detik, dan printer fisik belum tersedia untuk validasi ini.
 - **Asumsi uji offline:** kemajuan 30 menit disimulasikan dengan memajukan jam browser; POST dikirim ke mock penerima. Ini membuktikan persistensi antrean/FIFO klien, bukan keberhasilan GAS atau idempotensi backend di produksi.
 - **Domain belum ditetapkan:** nama host `.my.id` dan `.id` belum diberikan; file `CNAME` final belum dibuat.

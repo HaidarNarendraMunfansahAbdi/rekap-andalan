@@ -2092,7 +2092,7 @@ a {
 
 .tab4-timer-controls {
   display: grid;
-  grid-template-columns: minmax(170px, 1fr) minmax(140px, auto) minmax(170px, 1fr);
+  grid-template-columns: minmax(170px, 1fr) minmax(140px, auto) repeat(2, minmax(170px, 1fr));
   align-items: end;
   gap: 12px;
 }

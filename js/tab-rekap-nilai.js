@@ -936,6 +936,23 @@
     }) || [];
   }
 
+  function tab4TimerPenalties(ctx, row) {
+    const headers = (ctx.state.tabs.Timer_Lapangan || {}).headers || [];
+    const rankIndex = headers.indexOf('Penalti_Peringkat');
+    const generalIndex = headers.indexOf('Penalti_Umum');
+    const rankRaw = rankIndex >= 0 ? row[rankIndex] : '';
+    const generalRaw = generalIndex >= 0 ? row[generalIndex] : '';
+    const hasTypedValues = (rankRaw !== '' && rankRaw != null) ||
+      (generalRaw !== '' && generalRaw != null);
+    if (!hasTypedValues) {
+      return { peringkat: 0, umum: Math.max(0, Number(row[6]) || 0) };
+    }
+    return {
+      peringkat: Math.max(0, Number(rankRaw) || 0),
+      umum: Math.max(0, Number(generalRaw) || 0)
+    };
+  }
+
   function tab4TimerSettings(ctx) {
     const row = rowsOf(ctx, 'Waktu_Penalti').find(function (item) {
       return String(item[0] || '').trim() === '__KONFIGURASI_WAKTU__';
@@ -1138,7 +1155,10 @@
     const timerSettings = tab4TimerSettings(ctx);
     const duration = Number(timerRow[5]) || 0;
     const storedPenalty = Number(timerRow[6]) || 0;
-    const manualPenalty = Math.max(0, storedPenalty - tab4Overtime(duration, timerSettings));
+    const storedPenaltyTypes = tab4TimerPenalties(ctx, timerRow);
+    const manualPenaltyPeringkat = storedPenaltyTypes.peringkat;
+    const manualPenaltyUmum = Math.max(0,
+      storedPenaltyTypes.umum - tab4Overtime(duration, timerSettings));
     const isSuperAdmin = ctx.peran === 'SUPERADMIN';
     const isLocked = selectedTimerTeam && Boolean(
       finalMap[tab4TeamKey(selectedTimerTeam.jenjang, selectedTimerTeam.noTampil)] || tab4EventValidated(ctx)
@@ -1176,8 +1196,10 @@
         '<div class="tab4-clock" id="tab4-clock" data-start="' + esc(timerRow[3] || '') +
           '" data-status="' + esc(timerRow[7] || 'BELUM') + '" data-duration="' + duration + '">' +
           '00:00:00</div>' +
-        '<label class="field"><span>Penalti manual (poin)</span><input class="input" id="tab4-manual-penalty" type="number" min="0" step="0.01" value="' +
-          esc(manualPenalty) + '"></label>' +
+        '<label class="field"><span>Penalti Peringkat manual (poin)</span><input class="input" id="tab4-penalty-rank" type="number" min="0" step="0.01" value="' +
+          esc(manualPenaltyPeringkat) + '"></label>' +
+        '<label class="field"><span>Penalti Umum manual (poin)</span><input class="input" id="tab4-penalty-general" type="number" min="0" step="0.01" value="' +
+          esc(manualPenaltyUmum) + '"></label>' +
         '<div class="tab4-timer-actions"><button type="button" class="btn btn-navy" data-tab4-timer="start"' +
           ((isLocked && !isSuperAdmin) || timerRunning ? ' disabled' : '') + '>Mulai</button>' +
           '<button type="button" class="btn btn-outline" data-tab4-timer="stop"' +
@@ -1190,7 +1212,7 @@
           (isLocked && !isSuperAdmin ? ' disabled' : '') + '>Simpan Penalti</button>' +
         (isLocked && isSuperAdmin ? '<label class="field"><span>Alasan revisi timer wajib</span>' +
           '<input class="input" id="tab4-timer-reason" maxlength="500"></label>' : '') +
-        '<p class="hint">Durasi saat ini: ' + duration + ' dtk · denda waktu: ' +
+        '<p class="hint">Durasi saat ini: ' + duration + ' dtk · denda waktu (Penalti Umum): ' +
           esc(formatNumber(tab4Overtime(duration, timerSettings))) + ' · total tersimpan: ' +
           esc(formatNumber(storedPenalty)) + ' poin.</p></div></section>' +
       (isSuperAdmin ? renderTab4Unlocks(ctx) : '') +
@@ -1393,8 +1415,12 @@
     let start = String(current[3] || '');
     let stop = String(current[4] || '');
     let status = String(current[7] || 'BELUM').toUpperCase();
-    let manual = Number(panel.querySelector('#tab4-manual-penalty').value);
-    if (!Number.isFinite(manual) || manual < 0) throw new Error('Penalti manual tidak boleh negatif.');
+    let manualPeringkat = Number(panel.querySelector('#tab4-penalty-rank').value);
+    let manualUmum = Number(panel.querySelector('#tab4-penalty-general').value);
+    if (!Number.isFinite(manualPeringkat) || manualPeringkat < 0 ||
+        !Number.isFinite(manualUmum) || manualUmum < 0) {
+      throw new Error('Penalti manual tidak boleh negatif.');
+    }
     if (action === 'start') {
       start = now;
       stop = '';
@@ -1407,7 +1433,8 @@
       start = '';
       stop = '';
       status = 'BELUM';
-      manual = 0;
+      manualPeringkat = 0;
+      manualUmum = 0;
     } else if (action === 'dq') {
       if (!start) start = now;
       if (!stop) stop = now;
@@ -1421,7 +1448,8 @@
       waktuMulai: start,
       waktuSelesai: stop,
       status: status,
-      penaltiManual: manual,
+      penaltiPeringkatManual: manualPeringkat,
+      penaltiUmumManual: manualUmum,
       alasan: panel.querySelector('#tab4-timer-reason')
         ? panel.querySelector('#tab4-timer-reason').value.trim()
         : ''
