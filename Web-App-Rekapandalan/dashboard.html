@@ -1,0 +1,424 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Ruang Kerja — Rekap Andalan</title>
+<meta name="description" content="Ruang kerja Rekap Andalan: dashboard 5 tab (Super Admin dan Penyelenggara) serta layar khusus Juri.">
+<meta name="theme-color" content="#0D1B2A">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<link rel="stylesheet" href="css/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+<script defer src="https://cdn.sheetjs.com/xlsx-0.20.2/package/dist/xlsx.full.min.js"></script>
+<script defer src="https://cdn.jsdelivr.net/npm/pdf-lib@1.17.1/dist/pdf-lib.min.js"></script>
+</head>
+<body class="density-lega">
+
+<!-- Navigasi 1 Bar Atas Tunggal Selebar 100% (Tanpa Sidebar, Tanpa Dual Top-Bar) -->
+<header class="dash-topbar">
+  <div class="dash-topbar-inner">
+    <div class="dash-left">
+      <div class="dash-brand-row">
+        <img data-brand-logo alt="Logo Rekap Andalan" class="brand-logo-img">
+        <div class="dash-title-wrap">
+          <span id="dash-event-name" class="dash-event-title">Rekap Andalan</span>
+          <span id="dash-user-sub" class="dash-role-sub">Memuat sesi…</span>
+        </div>
+      </div>
+
+      <!-- 5 Tab Khusus Super Admin & Penyelenggara (disembunyikan pada mode Juri) -->
+      <nav id="dash-tabs" class="tab-strip dash-tabs" aria-label="Navigasi 5 Tab Dashboard" hidden>
+        <button type="button" class="tab active" data-tab="overview">Overview Lomba</button>
+        <button type="button" class="tab" data-tab="peserta">Peserta &amp; Petugas</button>
+        <button type="button" class="tab" data-tab="setting">Setting Nilai dan Juara</button>
+        <button type="button" class="tab" data-tab="rekap-nilai">Rekapitulasi Nilai</button>
+        <button type="button" class="tab" data-tab="rekap-juara">Rekap Juara</button>
+      </nav>
+    </div>
+
+    <div class="dash-right">
+      <!-- Pemilih Event (khusus Super Admin; tersembunyi untuk Penyelenggara & Juri) -->
+      <select id="dash-event-picker" class="dash-select" aria-label="Pilih Event" hidden></select>
+
+      <!-- Pemilih Cepat Jenjang Aktif Event (tersembunyi pada mode Juri) -->
+      <select id="dash-jenjang-picker" class="dash-select" aria-label="Pilih Jenjang Aktif" hidden></select>
+
+      <!-- Saklar Kerapatan Rapat / Lega (tersembunyi pada mode Juri) -->
+      <div id="dash-density-switch" class="density-switch" role="group" aria-label="Kerapatan Tabel" hidden>
+        <button type="button" id="den-lega" class="active" data-density="lega">Lega</button>
+        <button type="button" id="den-rapat" data-density="rapat">Rapat</button>
+      </div>
+
+      <!-- Indikator Status Sinkronisasi -->
+      <div id="dash-sync-indicator" aria-live="polite"></div>
+
+      <button type="button" class="btn btn-outline btn-sm" id="btn-logout">Keluar</button>
+    </div>
+  </div>
+</header>
+
+<main class="container dash-main">
+  <div id="dash-banner" class="banner" hidden></div>
+
+  <!-- 5 Panel Tab Dashboard -->
+  <section id="panel-overview" class="tab-panel" hidden></section>
+  <section id="panel-peserta" class="tab-panel" hidden></section>
+  <section id="panel-setting" class="tab-panel" hidden></section>
+  <section id="panel-rekap-nilai" class="tab-panel" hidden></section>
+  <section id="panel-rekap-juara" class="tab-panel" hidden></section>
+
+  <!-- Panel Khusus Mode Juri (tanpa bar 5 tab) -->
+  <section id="panel-juri" class="tab-panel" hidden></section>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/db-sync.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/tab-overview.js"></script>
+<script src="js/tab-peserta.js"></script>
+<script src="js/tab-setting.js"></script>
+<script src="js/omr-scanner.js"></script>
+<script src="js/tab-rekap-nilai.js"></script>
+<script src="js/tab-rekap-juara.js"></script>
+<script>
+'use strict';
+// Shell Dashboard: hanya mengelola navigasi 5 tab / mode juri, state bersama, cache RekapDB, dan ctx().
+(function (global) {
+  const C = global.RekapConfig;
+  const A = global.RekapAuth;
+  const API = global.RekapApi;
+  const DB = global.RekapDB;
+
+  const session = A.requireLogin();
+  if (!session) return;
+
+  const peran = session.peran;
+  const isJuri = (peran === 'JURI');
+  const isSuperAdmin = (peran === 'SUPERADMIN');
+  const isDashboardStaff = (peran === 'SUPERADMIN' || peran === 'PENYELENGGARA');
+
+  const TABS = [
+    { id: 'overview', label: 'Overview Lomba', globalName: 'RekapTabOverview' },
+    { id: 'peserta', label: 'Peserta & Petugas', globalName: 'RekapTabPeserta' },
+    { id: 'setting', label: 'Setting Nilai dan Juara', globalName: 'RekapTabSetting' },
+    { id: 'rekap-nilai', label: 'Rekapitulasi Nilai', globalName: 'RekapTabRekapNilai' },
+    { id: 'rekap-juara', label: 'Rekap Juara', globalName: 'RekapTabRekapJuara' }
+  ];
+
+  const state = {
+    kodeEvent: session.kodeEvent === 'PUSAT' ? '' : session.kodeEvent,
+    jenjang: '',
+    activeJenjangList: [],
+    events: [],
+    overview: {},
+    tabs: {},
+    roleContext: null
+  };
+
+  let currentTab = 'overview';
+
+  function $(id) {
+    return document.getElementById(id);
+  }
+
+  function esc(val) {
+    return String(val == null ? '' : val).replace(/[&<>"']/g, function (ch) {
+      return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
+    });
+  }
+
+  function showBanner(msg, type) {
+    const el = $('dash-banner');
+    if (!el) return;
+    el.hidden = false;
+    el.className = 'banner ' + (type || '');
+    el.textContent = msg;
+  }
+
+  function hideBanner() {
+    const el = $('dash-banner');
+    if (el) el.hidden = true;
+  }
+
+  function resolveActiveJenjangList() {
+    const raw = String((state.overview && state.overview.Jenjang_Aktif) || '').trim();
+    if (!raw) return C.JENJANG_LIST.slice();
+    const parts = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
+    const filtered = C.JENJANG_LIST.filter(function (j) { return parts.indexOf(j) !== -1; });
+    return filtered.length ? filtered : C.JENJANG_LIST.slice();
+  }
+
+  function renderJenjangPicker() {
+    const picker = $('dash-jenjang-picker');
+    if (!picker || isJuri) return;
+    state.activeJenjangList = resolveActiveJenjangList();
+    if (state.activeJenjangList.indexOf(state.jenjang) === -1) {
+      state.jenjang = state.activeJenjangList[0] || C.JENJANG_LIST[0];
+    }
+    picker.hidden = false;
+    picker.innerHTML = state.activeJenjangList.map(function (j) {
+      const sel = j === state.jenjang ? ' selected' : '';
+      return '<option value="' + esc(j) + '"' + sel + '>' + esc(j) + '</option>';
+    }).join('');
+  }
+
+  function renderEventPicker() {
+    const picker = $('dash-event-picker');
+    if (!picker) return;
+    if (!isSuperAdmin || isJuri) {
+      picker.hidden = true;
+      return;
+    }
+    picker.hidden = false;
+    if (!state.events.length) {
+      picker.innerHTML = '<option value="">Belum ada event</option>';
+      return;
+    }
+    picker.innerHTML = state.events.map(function (ev) {
+      const sel = ev.kodeEvent === state.kodeEvent ? ' selected' : '';
+      return '<option value="' + esc(ev.kodeEvent) + '"' + sel + '>' + esc(ev.kodeEvent + ' — ' + (ev.namaEvent || ev.kodeEvent)) + '</option>';
+    }).join('');
+  }
+
+  function renderTopbarMeta() {
+    const evTitle = (state.overview && (state.overview.Nama_Event || state.overview.Kode_Event)) ||
+      state.kodeEvent || 'Rekap Andalan';
+    $('dash-event-name').textContent = evTitle;
+    $('dash-user-sub').textContent = C.roleLabel(peran) + ' • ' + (session.nama || session.username || '-') +
+      (state.kodeEvent ? ' (' + state.kodeEvent + ')' : '');
+    renderEventPicker();
+    renderJenjangPicker();
+  }
+
+  function applyState(tabName, headers, rows) {
+    state.tabs[tabName] = { headers: headers || [], rows: rows || [] };
+    if (state.kodeEvent && DB) {
+      DB.cacheSet('state:' + state.kodeEvent, {
+        overview: state.overview,
+        tabs: state.tabs,
+        roleContext: state.roleContext
+      }).catch(function () {});
+    }
+  }
+
+  function applyOverview(patch) {
+    Object.keys(patch || {}).forEach(function (k) { state.overview[k] = patch[k]; });
+    renderTopbarMeta();
+    if (state.kodeEvent && DB) {
+      DB.cacheSet('state:' + state.kodeEvent, {
+        overview: state.overview,
+        tabs: state.tabs,
+        roleContext: state.roleContext
+      }).catch(function () {});
+    }
+  }
+
+  function ctx() {
+    return {
+      session: session,
+      peran: peran,
+      kodeEvent: state.kodeEvent,
+      jenjang: state.jenjang,
+      activeJenjangList: state.activeJenjangList,
+      state: state,
+      applyState: applyState,
+      applyOverview: applyOverview,
+      showBanner: showBanner,
+      hideBanner: hideBanner,
+      reloadState: loadEventState,
+      selectEvent: switchEvent,
+      refresh: renderActiveView
+    };
+  }
+
+  function renderTabPlaceholder(panel, tabMeta) {
+    panel.innerHTML =
+      '<div class="card">' +
+        '<div class="card-title">' +
+          '<h2>' + esc(tabMeta.label) + '</h2>' +
+          '<span class="badge badge-steel">' + esc(state.jenjang || '-') + '</span>' +
+        '</div>' +
+        '<p class="hint">Modul <b>' + esc(tabMeta.label) + '</b> siap dimuat untuk event <b>' +
+        esc(state.kodeEvent || 'Belum dipilih') + '</b> (' + esc(C.roleLabel(peran)) + ').</p>' +
+      '</div>';
+  }
+
+  function renderActiveView() {
+    renderTopbarMeta();
+
+    if (isJuri) {
+      const juriPanel = $('panel-juri');
+      juriPanel.hidden = false;
+      if (global.RekapLayarJuri && typeof global.RekapLayarJuri.init === 'function') {
+        global.RekapLayarJuri.init(juriPanel, ctx());
+      } else {
+        juriPanel.innerHTML =
+          '<div class="card">' +
+            '<div class="card-title">' +
+              '<h2>Layar Penilaian Juri</h2>' +
+              '<span class="badge badge-emerald">' + esc(session.jenjangTugas || 'Semua Jenjang') + '</span>' +
+            '</div>' +
+            '<p class="hint">Layar khusus Juri untuk <b>' + esc(session.nama || session.username) +
+            '</b> pada event <b>' + esc(state.kodeEvent || '-') + '</b> siap diisi pada tahap berikutnya.</p>' +
+          '</div>';
+      }
+      return;
+    }
+
+    if (!isDashboardStaff) return;
+
+    const tabMeta = TABS.find(function (t) { return t.id === currentTab; }) || TABS[0];
+    TABS.forEach(function (t) {
+      $('panel-' + t.id).hidden = (t.id !== tabMeta.id);
+    });
+    $('panel-juri').hidden = true;
+
+    const panel = $('panel-' + tabMeta.id);
+    const mod = global[tabMeta.globalName];
+    if (mod && typeof mod.init === 'function') {
+      mod.init(panel, ctx());
+    } else {
+      renderTabPlaceholder(panel, tabMeta);
+    }
+  }
+
+  function switchTab(tabId) {
+    if (!isDashboardStaff) return;
+    currentTab = tabId;
+    document.querySelectorAll('#dash-tabs .tab').forEach(function (btn) {
+      btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
+    });
+    renderActiveView();
+  }
+
+  async function loadEventState() {
+    if (!state.kodeEvent) {
+      state.overview = {};
+      state.tabs = {};
+      renderActiveView();
+      return;
+    }
+
+    const cacheKey = 'state:' + state.kodeEvent;
+    let hasCached = false;
+
+    if (DB && typeof DB.cacheGet === 'function') {
+      try {
+        const cached = await DB.cacheGet(cacheKey);
+        if (cached && cached.overview) {
+          state.overview = cached.overview || {};
+          state.tabs = cached.tabs || {};
+          state.roleContext = cached.roleContext || null;
+          hasCached = true;
+          renderActiveView();
+        }
+      } catch (e) { }
+    }
+
+    const res = await API.get('getDataState', { kodeEvent: state.kodeEvent });
+    if (res && res.ok && res.data) {
+      state.overview = res.data.overview || {};
+      state.tabs = res.data.tabs || {};
+      state.roleContext = res.data.roleContext || null;
+      hideBanner();
+      if (DB && typeof DB.cacheSet === 'function') {
+        DB.cacheSet(cacheKey, res.data).catch(function () {});
+      }
+      renderActiveView();
+      return;
+    }
+
+    const errMsg = (res && res.error) ? res.error : 'Gagal menyegarkan data event.';
+    if (hasCached) showBanner('Menampilkan data cache luring (' + errMsg + ')', 'warning');
+    else showBanner(errMsg, 'error');
+  }
+
+  async function loadEventsForSuperAdmin() {
+    if (!isSuperAdmin) return;
+    const res = await API.get('listEvents');
+    if (res && res.ok && res.data && Array.isArray(res.data.events)) {
+      state.events = res.data.events;
+      if (!state.kodeEvent && state.events.length) {
+        state.kodeEvent = state.events[0].kodeEvent;
+      }
+    }
+    renderEventPicker();
+  }
+
+  async function switchEvent(nextKode) {
+    state.kodeEvent = String(nextKode || '').trim();
+    state.overview = {};
+    state.tabs = {};
+    await loadEventState();
+  }
+
+  function setDensity(mode) {
+    const isRapat = mode === 'rapat';
+    document.body.classList.toggle('density-rapat', isRapat);
+    document.body.classList.toggle('density-lega', !isRapat);
+    $('den-rapat').classList.toggle('active', isRapat);
+    $('den-lega').classList.toggle('active', !isRapat);
+  }
+
+  function bindEvents() {
+    $('btn-logout').addEventListener('click', function () {
+      A.logout();
+    });
+
+    $('dash-tabs').addEventListener('click', function (ev) {
+      const btn = ev.target.closest ? ev.target.closest('[data-tab]') : null;
+      if (btn) switchTab(btn.getAttribute('data-tab'));
+    });
+
+    $('dash-jenjang-picker').addEventListener('change', function (ev) {
+      state.jenjang = ev.target.value;
+      renderActiveView();
+    });
+
+    $('dash-event-picker').addEventListener('change', function (ev) {
+      switchEvent(ev.target.value);
+    });
+
+    $('dash-density-switch').addEventListener('click', function (ev) {
+      const btn = ev.target.closest ? ev.target.closest('[data-density]') : null;
+      if (btn) setDensity(btn.getAttribute('data-density'));
+    });
+  }
+
+  async function init() {
+    C.applyBrandImages();
+    if (DB && typeof DB.mountIndicator === 'function') {
+      DB.mountIndicator($('dash-sync-indicator'));
+    }
+
+    if (isJuri) {
+      $('dash-tabs').hidden = true;
+      $('dash-event-picker').hidden = true;
+      $('dash-jenjang-picker').hidden = true;
+      $('dash-density-switch').hidden = true;
+    } else {
+      $('dash-tabs').hidden = false;
+      $('dash-density-switch').hidden = false;
+      $('dash-jenjang-picker').hidden = false;
+    }
+
+    bindEvents();
+    renderActiveView();
+
+    if (isSuperAdmin) {
+      await loadEventsForSuperAdmin();
+    }
+    await loadEventState();
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})(window);
+</script>
+</body>
+</html>

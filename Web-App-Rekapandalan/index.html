@@ -1,0 +1,191 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Rekap Andalan — Klasemen &amp; Informasi Event LKBB</title>
+<meta name="description" content="Portal publik Rekap Andalan: informasi event LKBB, daftar peserta, linimasa tampil, dan klasemen sementara.">
+<meta name="theme-color" content="#0D1B2A">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<link rel="stylesheet" href="css/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body>
+
+<!-- 1 Bar Atas Tunggal -->
+<header class="topbar">
+  <div class="container topbar-inner">
+    <a href="index.html" class="brand">
+      <img data-brand-logo alt="Logo Rekap Andalan" class="brand-logo-img">
+      <span class="brand-text">
+        Rekap Andalan
+        <small>Tabulasi &amp; Klasemen LKBB</small>
+      </span>
+    </a>
+
+    <div class="topbar-controls">
+      <select id="event-selector" class="event-picker" aria-label="Pilih Event" hidden></select>
+      <button type="button" class="btn btn-outline btn-sm btn-login-desktop" id="btn-login-desktop">Masuk</button>
+    </div>
+  </div>
+</header>
+
+<main class="container landing-main">
+  <div id="landing-banner" class="banner" hidden></div>
+
+  <!-- Hero Identitas Event Terpilih -->
+  <section class="card hero-event" aria-label="Identitas Event">
+    <div class="hero-event-body">
+      <div class="hero-org-row">
+        <img id="hero-org-logo" class="hero-org-logo" alt="Logo Penyelenggara" hidden>
+        <div id="hero-org-fallback" class="hero-org-fallback" aria-hidden="true">RA</div>
+        <div>
+          <span id="hero-status" class="badge badge-draft">Memuat...</span>
+          <h1 id="hero-event-name">Memuat Informasi Event…</h1>
+        </div>
+      </div>
+
+      <div class="hero-meta-grid">
+        <div class="hero-meta-item">
+          <span class="lbl">Instansi Penyelenggara</span>
+          <span class="val" id="hero-instansi">-</span>
+        </div>
+        <div class="hero-meta-item">
+          <span class="lbl">Penanggung Jawab</span>
+          <span class="val" id="hero-pj">-</span>
+        </div>
+        <div class="hero-meta-item">
+          <span class="lbl">Venue / Lokasi</span>
+          <span class="val" id="hero-venue">-</span>
+        </div>
+        <div class="hero-meta-item">
+          <span class="lbl">Tanggal Pelaksanaan</span>
+          <span class="val" id="hero-tanggal">-</span>
+        </div>
+      </div>
+    </div>
+
+    <div class="hero-pamflet-wrap">
+      <img id="hero-pamflet" class="hero-pamflet-img" alt="Pamflet Event" hidden>
+      <div id="hero-pamflet-empty" class="empty">Pamflet event belum tersedia</div>
+    </div>
+  </section>
+
+  <!-- Filter Divisi Jenjang & Indikator Linimasa Adaptif -->
+  <section class="card timeline-card" aria-label="Filter Jenjang dan Linimasa">
+    <div id="jenjang-filter" class="tab-strip" role="group" aria-label="Filter Divisi Jenjang">
+      <button type="button" class="tab active" data-jenjang="SEMUA">Semua Jenjang</button>
+      <button type="button" class="tab" data-jenjang="SD/MI">SD/MI</button>
+      <button type="button" class="tab" data-jenjang="SMP/MTs">SMP/MTs</button>
+      <button type="button" class="tab" data-jenjang="SMA/SMK/MA">SMA/SMK/MA</button>
+      <button type="button" class="tab" data-jenjang="Purna/Umum">Purna/Umum</button>
+    </div>
+
+    <div class="timeline-head">
+      <span id="timeline-label" class="timeline-label">Menghitung jadwal lomba…</span>
+      <span id="timeline-sub" class="timeline-sub">0 Pasukan Terdaftar</span>
+    </div>
+    <div id="timeline-progress-wrap" class="progress-track" hidden>
+      <div id="timeline-progress-bar" class="progress-fill"></div>
+    </div>
+  </section>
+
+  <!-- Klasemen Sementara (disembunyikan saat saklar Freeze aktif) -->
+  <section class="card" aria-label="Klasemen Sementara">
+    <div class="card-title">
+      <h2>Klasemen Sementara</h2>
+      <span id="klasemen-meta" class="badge badge-steel">Semua Jenjang</span>
+    </div>
+
+    <div id="klasemen-freeze-msg" class="freeze-box" hidden>
+      Klasemen sementara sedang dibekukan oleh panitia hingga pengesahan resmi.
+    </div>
+
+    <div id="klasemen-wrap" class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th class="sticky-left">Peringkat</th>
+            <th>No. Tampil</th>
+            <th>Jenjang</th>
+            <th>Nama Pasukan</th>
+            <th>Total Nilai</th>
+          </tr>
+        </thead>
+        <tbody id="klasemen-tbody">
+          <tr><td colspan="5" class="empty">Memuat klasemen…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Daftar Peserta -->
+  <section class="card" aria-label="Daftar Peserta">
+    <div class="card-title">
+      <h2>Daftar Peserta</h2>
+      <span id="peserta-count" class="badge badge-steel">0 Pasukan</span>
+    </div>
+
+    <div class="table-wrap">
+      <table class="tbl">
+        <thead>
+          <tr>
+            <th class="sticky-left">No. Tampil</th>
+            <th>Jenjang</th>
+            <th>Nama Pasukan</th>
+            <th>Asal Sekolah</th>
+            <th>Status</th>
+          </tr>
+        </thead>
+        <tbody id="peserta-tbody">
+          <tr><td colspan="5" class="empty">Memuat daftar peserta…</td></tr>
+        </tbody>
+      </table>
+    </div>
+  </section>
+</main>
+
+<!-- Tombol Masuk Mengambang (Khusus HP) -->
+<button type="button" class="btn btn-navy btn-login-floating" id="btn-login-floating">Masuk ke Ruang Kerja</button>
+
+<footer class="app-footer">
+  <b>Rekap Andalan</b> — Sistem Tabulasi &amp; Manajemen Kompetisi LKBB
+</footer>
+
+<!-- Modal Login Satu Pintu (1 Form untuk 3 Peran) -->
+<div class="overlay" id="panel-login" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
+  <div class="panel">
+    <div class="card-title">
+      <h2 id="login-modal-title">Masuk Rekap Andalan</h2>
+      <button type="button" class="btn btn-outline btn-xs" id="btn-login-close" aria-label="Tutup">Tutup</button>
+    </div>
+
+    <div id="login-error" class="banner error" hidden></div>
+
+    <form id="form-login" novalidate>
+      <div class="field">
+        <label for="login-kode">Kode Event</label>
+        <input class="input" id="login-kode" name="kodeEvent" autocomplete="off" required placeholder="cth: LKBB-2026 atau PUSAT">
+      </div>
+      <div class="field">
+        <label for="login-username">Username</label>
+        <input class="input" id="login-username" name="username" autocomplete="username" required placeholder="Masukkan username">
+      </div>
+      <div class="field">
+        <label for="login-pin">PIN</label>
+        <input class="input" id="login-pin" name="pin" type="password" inputmode="numeric" autocomplete="current-password" required placeholder="Masukkan PIN">
+      </div>
+      <button class="btn btn-primary btn-block" id="btn-login-submit" type="submit">Masuk</button>
+    </form>
+    <p class="hint text-center mt-1">Peran (Super Admin, Penyelenggara, atau Juri) ditentukan otomatis oleh server.</p>
+  </div>
+</div>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/db-sync.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/landing.js"></script>
+</body>
+</html>
