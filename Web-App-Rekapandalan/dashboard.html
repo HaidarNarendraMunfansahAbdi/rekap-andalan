@@ -21,6 +21,7 @@
     <div class="dash-left">
       <div class="dash-brand-row">
         <img data-brand-logo alt="Logo Rekap Andalan" class="brand-logo-img">
+        <img id="dash-org-logo" class="dash-org-logo" alt="Logo Penyelenggara" hidden>
         <div class="dash-title-wrap">
           <span id="dash-event-name" class="dash-event-title">Rekap Andalan</span>
           <span id="dash-user-sub" class="dash-role-sub">Memuat sesi…</span>
@@ -46,13 +47,14 @@
 
       <!-- Saklar Kerapatan Rapat / Lega (tersembunyi pada mode Juri) -->
       <div id="dash-density-switch" class="density-switch" role="group" aria-label="Kerapatan Tabel" hidden>
-        <button type="button" id="den-lega" class="active" data-density="lega">Lega</button>
         <button type="button" id="den-rapat" data-density="rapat">Rapat</button>
+        <button type="button" id="den-lega" class="active" data-density="lega">Lega</button>
       </div>
 
       <!-- Indikator Status Sinkronisasi -->
       <div id="dash-sync-indicator" aria-live="polite"></div>
 
+      <button type="button" class="btn btn-outline btn-sm" id="juri-guide-btn" aria-label="Panduan cepat juri" title="Panduan cepat" hidden>?</button>
       <button type="button" class="btn btn-outline btn-sm" id="btn-logout">Keluar</button>
     </div>
   </div>
@@ -106,6 +108,7 @@
     { id: 'rekap-nilai', label: 'Rekapitulasi Nilai', globalName: 'RekapTabRekapNilai' },
     { id: 'rekap-juara', label: 'Rekap Juara', globalName: 'RekapTabRekapJuara' }
   ];
+  const EVENT_CACHE_KEY = 'dashboard:events';
 
   const state = {
     kodeEvent: session.kodeEvent === 'PUSAT' ? '' : session.kodeEvent,
@@ -114,10 +117,12 @@
     events: [],
     overview: {},
     tabs: {},
-    roleContext: null
+    roleContext: null,
+    dataFresh: false
   };
 
   let currentTab = 'overview';
+  let stateLoadId = 0;
 
   function $(id) {
     return document.getElementById(id);
@@ -144,20 +149,19 @@
 
   function resolveActiveJenjangList() {
     const raw = String((state.overview && state.overview.Jenjang_Aktif) || '').trim();
-    if (!raw) return C.JENJANG_LIST.slice();
+    if (!raw) return [];
     const parts = raw.split(',').map(function (s) { return s.trim(); }).filter(Boolean);
-    const filtered = C.JENJANG_LIST.filter(function (j) { return parts.indexOf(j) !== -1; });
-    return filtered.length ? filtered : C.JENJANG_LIST.slice();
+    return C.JENJANG_LIST.filter(function (j) { return parts.indexOf(j) !== -1; });
   }
 
   function renderJenjangPicker() {
     const picker = $('dash-jenjang-picker');
-    if (!picker || isJuri) return;
+    if (!picker) return;
     state.activeJenjangList = resolveActiveJenjangList();
     if (state.activeJenjangList.indexOf(state.jenjang) === -1) {
-      state.jenjang = state.activeJenjangList[0] || C.JENJANG_LIST[0];
+      state.jenjang = state.activeJenjangList[0] || '';
     }
-    picker.hidden = false;
+    picker.hidden = isJuri || !state.activeJenjangList.length;
     picker.innerHTML = state.activeJenjangList.map(function (j) {
       const sel = j === state.jenjang ? ' selected' : '';
       return '<option value="' + esc(j) + '"' + sel + '>' + esc(j) + '</option>';
@@ -186,33 +190,48 @@
     const evTitle = (state.overview && (state.overview.Nama_Event || state.overview.Kode_Event)) ||
       state.kodeEvent || 'Rekap Andalan';
     $('dash-event-name').textContent = evTitle;
-    $('dash-user-sub').textContent = C.roleLabel(peran) + ' • ' + (session.nama || session.username || '-') +
-      (state.kodeEvent ? ' (' + state.kodeEvent + ')' : '');
+    $('dash-user-sub').textContent = isJuri
+      ? 'Juri • ' + (session.nama || session.username || '-')
+      : C.roleLabel(peran) + ' • ' + (session.nama || session.username || '-') +
+        (state.kodeEvent ? ' (' + state.kodeEvent + ')' : '');
+    const orgLogo = $('dash-org-logo');
+    const logoUrl = String((state.overview && state.overview.Logo_URL) || '').trim();
+    if (orgLogo) {
+      if (logoUrl) {
+        orgLogo.src = logoUrl;
+        orgLogo.hidden = false;
+      } else {
+        orgLogo.hidden = true;
+        orgLogo.removeAttribute('src');
+      }
+    }
     renderEventPicker();
     renderJenjangPicker();
   }
 
   function applyState(tabName, headers, rows) {
     state.tabs[tabName] = { headers: headers || [], rows: rows || [] };
-    if (state.kodeEvent && DB) {
-      DB.cacheSet('state:' + state.kodeEvent, {
-        overview: state.overview,
-        tabs: state.tabs,
-        roleContext: state.roleContext
-      }).catch(function () {});
-    }
+    cacheEventState();
   }
 
   function applyOverview(patch) {
     Object.keys(patch || {}).forEach(function (k) { state.overview[k] = patch[k]; });
     renderTopbarMeta();
-    if (state.kodeEvent && DB) {
-      DB.cacheSet('state:' + state.kodeEvent, {
-        overview: state.overview,
-        tabs: state.tabs,
-        roleContext: state.roleContext
-      }).catch(function () {});
-    }
+    cacheEventState();
+  }
+
+  function cacheEventState() {
+    if (!state.kodeEvent || !DB || typeof DB.cacheSet !== 'function') return;
+    const kodeEvent = state.kodeEvent;
+    DB.cacheSet('state:' + kodeEvent, {
+      overview: state.overview,
+      tabs: state.tabs,
+      roleContext: state.roleContext
+    }).catch(function (error) {
+      if (kodeEvent === state.kodeEvent) {
+        showBanner('Gagal menyimpan cache event: ' + (error.message || 'penyimpanan lokal gagal.'), 'warning');
+      }
+    });
   }
 
   function ctx() {
@@ -223,6 +242,7 @@
       jenjang: state.jenjang,
       activeJenjangList: state.activeJenjangList,
       state: state,
+      dataFresh: state.dataFresh,
       applyState: applyState,
       applyOverview: applyOverview,
       showBanner: showBanner,
@@ -249,6 +269,7 @@
     renderTopbarMeta();
 
     if (isJuri) {
+      TABS.forEach(function (t) { $('panel-' + t.id).hidden = true; });
       const juriPanel = $('panel-juri');
       juriPanel.hidden = false;
       if (global.RekapLayarJuri && typeof global.RekapLayarJuri.init === 'function') {
@@ -285,7 +306,7 @@
   }
 
   function switchTab(tabId) {
-    if (!isDashboardStaff) return;
+    if (!isDashboardStaff || !TABS.some(function (tab) { return tab.id === tabId; })) return;
     currentTab = tabId;
     document.querySelectorAll('#dash-tabs .tab').forEach(function (btn) {
       btn.classList.toggle('active', btn.getAttribute('data-tab') === tabId);
@@ -294,37 +315,55 @@
   }
 
   async function loadEventState() {
+    const loadId = ++stateLoadId;
+    const kodeEvent = state.kodeEvent;
+    state.dataFresh = false;
     if (!state.kodeEvent) {
       state.overview = {};
       state.tabs = {};
+      state.roleContext = null;
+      state.dataFresh = false;
+      state.jenjang = '';
       renderActiveView();
       return;
     }
 
-    const cacheKey = 'state:' + state.kodeEvent;
+    const cacheKey = 'state:' + kodeEvent;
     let hasCached = false;
+    let cacheReadError = '';
 
     if (DB && typeof DB.cacheGet === 'function') {
       try {
         const cached = await DB.cacheGet(cacheKey);
+        if (loadId !== stateLoadId) return;
         if (cached && cached.overview) {
           state.overview = cached.overview || {};
           state.tabs = cached.tabs || {};
           state.roleContext = cached.roleContext || null;
+          state.dataFresh = false;
           hasCached = true;
           renderActiveView();
         }
-      } catch (e) { }
+      } catch (error) {
+        cacheReadError = error.message || 'cache lokal tidak dapat dibaca.';
+      }
     }
 
-    const res = await API.get('getDataState', { kodeEvent: state.kodeEvent });
+    const res = await API.get('getDataState', { kodeEvent: kodeEvent });
+    if (loadId !== stateLoadId) return;
     if (res && res.ok && res.data) {
       state.overview = res.data.overview || {};
       state.tabs = res.data.tabs || {};
       state.roleContext = res.data.roleContext || null;
+      state.dataFresh = true;
       hideBanner();
       if (DB && typeof DB.cacheSet === 'function') {
-        DB.cacheSet(cacheKey, res.data).catch(function () {});
+        DB.cacheSet(cacheKey, res.data).catch(function (error) {
+          if (loadId === stateLoadId) {
+            showBanner('Data terbaru dimuat, tetapi cache gagal disimpan: ' +
+              (error.message || 'penyimpanan lokal gagal.'), 'warning');
+          }
+        });
       }
       renderActiveView();
       return;
@@ -332,25 +371,81 @@
 
     const errMsg = (res && res.error) ? res.error : 'Gagal menyegarkan data event.';
     if (hasCached) showBanner('Menampilkan data cache luring (' + errMsg + ')', 'warning');
-    else showBanner(errMsg, 'error');
+    else showBanner(cacheReadError ? errMsg + ' Cache lokal: ' + cacheReadError : errMsg, 'error');
+  }
+
+  async function loadCachedEventsForSuperAdmin() {
+    if (!isSuperAdmin || !DB || typeof DB.cacheGet !== 'function') return;
+    try {
+      const cached = await DB.cacheGet(EVENT_CACHE_KEY);
+      if (cached && Array.isArray(cached.events)) {
+        state.events = cached.events;
+        const cachedKode = String(cached.kodeEvent || '').trim();
+        if (!state.kodeEvent && cachedKode &&
+            state.events.some(function (ev) { return ev.kodeEvent === cachedKode; })) {
+          state.kodeEvent = cachedKode;
+        }
+        renderActiveView();
+      }
+    } catch (error) {
+      showBanner('Cache daftar event tidak dapat dibaca: ' +
+        (error.message || 'penyimpanan lokal gagal.'), 'warning');
+    }
   }
 
   async function loadEventsForSuperAdmin() {
     if (!isSuperAdmin) return;
     const res = await API.get('listEvents');
     if (res && res.ok && res.data && Array.isArray(res.data.events)) {
+      const previousKode = state.kodeEvent;
       state.events = res.data.events;
-      if (!state.kodeEvent && state.events.length) {
-        state.kodeEvent = state.events[0].kodeEvent;
+      if (!state.events.some(function (ev) { return ev.kodeEvent === state.kodeEvent; })) {
+        state.kodeEvent = state.events.length ? state.events[0].kodeEvent : '';
       }
+      if (state.kodeEvent !== previousKode) {
+        state.overview = {};
+        state.tabs = {};
+        state.roleContext = null;
+        state.dataFresh = false;
+        state.jenjang = '';
+      }
+      if (DB && typeof DB.cacheSet === 'function') {
+        DB.cacheSet(EVENT_CACHE_KEY, { events: state.events, kodeEvent: state.kodeEvent })
+          .catch(function (error) {
+            showBanner('Daftar event dimuat, tetapi cache gagal disimpan: ' +
+              (error.message || 'penyimpanan lokal gagal.'), 'warning');
+          });
+      }
+      if (state.kodeEvent !== previousKode) renderActiveView();
+      else renderEventPicker();
+      if (state.kodeEvent !== previousKode) await loadEventState();
+      else if (!state.kodeEvent) hideBanner();
+      return;
     }
+    const error = (res && res.error) ? res.error : 'Daftar event gagal dimuat.';
+    showBanner(state.events.length ? 'Menggunakan daftar event cache luring (' + error + ')' : error,
+      state.events.length ? 'warning' : 'error');
     renderEventPicker();
   }
 
   async function switchEvent(nextKode) {
-    state.kodeEvent = String(nextKode || '').trim();
+    const kodeEvent = String(nextKode || '').trim();
+    if (!isSuperAdmin || !state.events.some(function (ev) { return ev.kodeEvent === kodeEvent; })) return;
+    if (kodeEvent === state.kodeEvent) return;
+    state.kodeEvent = kodeEvent;
     state.overview = {};
     state.tabs = {};
+    state.roleContext = null;
+    state.dataFresh = false;
+    state.jenjang = '';
+    renderActiveView();
+    if (DB && typeof DB.cacheSet === 'function') {
+      DB.cacheSet(EVENT_CACHE_KEY, { events: state.events, kodeEvent: state.kodeEvent })
+        .catch(function (error) {
+          showBanner('Pilihan event tidak tersimpan di cache: ' +
+            (error.message || 'penyimpanan lokal gagal.'), 'warning');
+        });
+    }
     await loadEventState();
   }
 
@@ -365,6 +460,24 @@
   function bindEvents() {
     $('btn-logout').addEventListener('click', function () {
       A.logout();
+    });
+
+    $('juri-guide-btn').addEventListener('click', function () {
+      const guide = '1. Pilih nomor tampil dan aspek tugas Anda.\n' +
+        '2. Isi semua nilai; setiap perubahan tersimpan sebagai draf lokal.\n' +
+        '3. Periksa total sementara, lalu pilih Simpan & Kirim. Nilai akan masuk antrean dan tim terkunci untuk slot Anda.';
+      if (global.Swal && typeof global.Swal.fire === 'function') {
+        global.Swal.fire({
+          icon: 'info',
+          title: 'Panduan Cepat Juri',
+          html: '<ol class="juri-guide-list"><li>Pilih nomor tampil dan aspek tugas Anda.</li>' +
+            '<li>Isi semua nilai; setiap perubahan tersimpan sebagai draf lokal.</li>' +
+            '<li>Periksa total sementara, lalu pilih <b>Simpan &amp; Kirim</b>. Nilai masuk antrean dan tim terkunci untuk slot Anda.</li></ol>',
+          confirmButtonText: 'Mengerti'
+        });
+      } else {
+        global.alert(guide);
+      }
     });
 
     $('dash-tabs').addEventListener('click', function (ev) {
@@ -398,19 +511,24 @@
       $('dash-event-picker').hidden = true;
       $('dash-jenjang-picker').hidden = true;
       $('dash-density-switch').hidden = true;
+      $('juri-guide-btn').hidden = false;
     } else {
       $('dash-tabs').hidden = false;
       $('dash-density-switch').hidden = false;
       $('dash-jenjang-picker').hidden = false;
+      $('juri-guide-btn').hidden = true;
     }
 
     bindEvents();
     renderActiveView();
 
     if (isSuperAdmin) {
+      await loadCachedEventsForSuperAdmin();
+      if (state.kodeEvent) await loadEventState();
       await loadEventsForSuperAdmin();
+    } else {
+      await loadEventState();
     }
-    await loadEventState();
   }
 
   if (document.readyState === 'loading') {

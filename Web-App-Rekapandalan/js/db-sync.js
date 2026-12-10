@@ -399,25 +399,67 @@
       }
 
       const record = { key: key, value: val, updatedAt: Date.now() };
-      memCache.set(key, record);
-      const tasks = [idbPut(STORE_CACHE, record)];
-
-      if (opts.clearDraftKey) {
-        const dk = String(opts.clearDraftKey);
-        memDrafts.delete(dk);
-        tasks.push(idbDelete(STORE_DRAFTS, dk));
-      }
-
-      let queued = null;
       if (opts.action) {
         const payload = opts.payload !== undefined ? opts.payload : val;
-        tasks.push(this.enqueue(opts.action, payload).then(function (q) { queued = q; }));
+        const txId = generateUUID();
+        const body = Object.assign({}, payload && typeof payload === 'object' ? payload : { data: payload }, {
+          transaction_id: txId
+        });
+        const queueItem = {
+          transaction_id: txId,
+          seq: nextSeq(),
+          action: String(opts.action),
+          payload: body,
+          status: 'pending',
+          attempts: 0,
+          lastError: null,
+          createdAt: Date.now(),
+          updatedAt: Date.now()
+        };
+        const clearDraftKey = opts.clearDraftKey ? String(opts.clearDraftKey) : '';
+        return openDB().then(function (db) {
+          return new Promise(function (resolve, reject) {
+            const tx = db.transaction([STORE_CACHE, STORE_QUEUE, STORE_DRAFTS], 'readwrite');
+            tx.objectStore(STORE_CACHE).put(record);
+            tx.objectStore(STORE_QUEUE).put(queueItem);
+            if (clearDraftKey) tx.objectStore(STORE_DRAFTS).delete(clearDraftKey);
+            tx.oncomplete = function () {
+              memCache.set(key, record);
+              memQueue.set(txId, queueItem);
+              if (clearDraftKey) memDrafts.delete(clearDraftKey);
+              refreshIndicators();
+              resolve({
+                ok: true,
+                key: key,
+                queued: { transaction_id: txId, seq: queueItem.seq, status: queueItem.status }
+              });
+            };
+            tx.onerror = function () {
+              reject(tx.error || new Error('Draf dan antrean gagal disimpan secara lokal.'));
+            };
+            tx.onabort = function () {
+              reject(tx.error || new Error('Transaksi draf dan antrean lokal dibatalkan.'));
+            };
+          });
+        }).then(function (result) {
+          if (!isDeviceOffline() && !isFlushing && retryTimerId === null) {
+            scheduleFlush(0);
+          }
+          return result;
+        });
+      }
+
+      memCache.set(key, record);
+      const tasks = [idbPut(STORE_CACHE, record)];
+      if (opts.clearDraftKey) {
+        const draftKey = String(opts.clearDraftKey);
+        memDrafts.delete(draftKey);
+        tasks.push(idbDelete(STORE_DRAFTS, draftKey));
       } else {
         refreshIndicators();
       }
-
       return Promise.all(tasks).then(function () {
-        return { ok: true, key: key, queued: queued };
+        return { ok: true, key: key, queued: null };
       });
     },
 

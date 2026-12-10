@@ -1,7 +1,7 @@
 // Service Worker PWA Rekap Andalan: cache app shell untuk akses luring tanpa meng-cache request ke GAS.
 'use strict';
 
-const CACHE_NAME = 'rekap-andalan-shell-v1';
+const CACHE_NAME = 'rekap-andalan-shell-v2';
 const APP_SHELL = [
   './',
   './index.html',

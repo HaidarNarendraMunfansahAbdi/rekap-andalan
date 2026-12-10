@@ -39,8 +39,8 @@
 
   function statusBadgeClass(status) {
     const s = String(status || '').trim().toUpperCase();
-    if (s === 'AKTIF' || s === 'BERLANGSUNG' || s === 'SELESAI') return 'badge-emerald';
-    if (s === 'FREEZE') return 'badge-coral';
+    if (s === 'AKTIF' || s === 'BERLANGSUNG' || s === 'SELESAI' || s === 'PENILAIAN SELESAI' || s === 'HASIL DISAHKAN') return 'badge-emerald';
+    if (s === 'FREEZE' || s === 'DIARSIPKAN') return 'badge-coral';
     return 'badge-amber';
   }
 
@@ -137,6 +137,7 @@
       $('hero-venue').textContent = '-';
       $('hero-tanggal').textContent = '-';
       $('hero-org-logo').hidden = true;
+      $('topbar-org-logo').hidden = true;
       $('hero-org-fallback').hidden = false;
       $('hero-org-fallback').textContent = 'RA';
       $('hero-pamflet').hidden = true;
@@ -154,12 +155,16 @@
 
     const orgLogo = $('hero-org-logo');
     const orgFallback = $('hero-org-fallback');
+    const topLogo = $('topbar-org-logo');
     if (d.logoUrl) {
       orgLogo.src = d.logoUrl;
       orgLogo.hidden = false;
       orgFallback.hidden = true;
+      topLogo.src = d.logoUrl;
+      topLogo.hidden = false;
     } else {
       orgLogo.hidden = true;
+      topLogo.hidden = true;
       orgFallback.hidden = false;
       const initials = String(d.instansi || d.namaEvent || 'RA')
         .split(/\s+/)
