@@ -44,7 +44,7 @@
   global.RekapConfig = {
     APP_NAME: 'Rekap Andalan',
     APP_VERSION: '2.0',
-    WEB_APP_URL: 'https://script.google.com/macros/s/GANTI_DENGAN_ID_DEPLOY_GAS_ANDA/exec',
+    WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbwWTn9w5fU-V8_DE2iR57v17wcHEALoNzG_H_a0cArg698IF4W8TYYzuHojNe5i3vLs/exec',
     REQUEST_TIMEOUT_MS: 20000,
     JENJANG_LIST: ['SD/MI', 'SMP/MTs', 'SMA/SMK/MA', 'Purna/Umum'],
 

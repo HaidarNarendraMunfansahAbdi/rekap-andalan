@@ -35,7 +35,7 @@
 var LOCK_TIMEOUT_MS = 25000;
 var SESSION_TTL_SEC = 21600; // 6 jam (batas maksimum CacheService GAS)
 var TX_TTL_SEC = 21600;      // 6 jam cache idempotensi transaction_id
-var PIN_HASH_ITERATIONS = 12000;
+var PIN_HASH_ITERATIONS = 1000;
 var PIN_HASH_MAX_ITERATIONS = 100000;
 var PIN_HASH_PREFIX = 'pbkdf2-sha256$';
 var LOGIN_FAILURE_LIMIT = 5;
@@ -338,11 +338,12 @@ function getPinPepper_() {
 
 function pbkdf2PinHex_(pin, salt, iterations) {
   var password = String(pin == null ? '' : pin).trim() + '\u0000' + getPinPepper_();
+  var key = Utilities.newBlob(password).getBytes(); // kunci HARUS byte[] karena pesan juga byte[]
   var block = Utilities.newBlob(String(salt) + '\u0000\u0000\u0000\u0001').getBytes();
-  var u = Utilities.computeHmacSha256Signature(block, password);
+  var u = Utilities.computeHmacSha256Signature(block, key);
   var derived = u.map(function (byte) { return byte < 0 ? byte + 256 : byte; });
   for (var round = 1; round < iterations; round++) {
-    u = Utilities.computeHmacSha256Signature(u, password);
+    u = Utilities.computeHmacSha256Signature(u, key);
     for (var i = 0; i < derived.length; i++) {
       derived[i] ^= u[i] < 0 ? u[i] + 256 : u[i];
     }
