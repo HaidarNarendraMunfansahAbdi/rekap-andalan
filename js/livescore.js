@@ -6,7 +6,7 @@
   if (!root) return;
 
   const POLL_INTERVAL_MS = 30000;
-  const BRAND_LOGO_PATH = 'img/Salinan%20LOGO%20REKAPANDALAN.png';
+  const BRAND_LOGO_PATH = 'img/logo.png';
   const params = new URLSearchParams(global.location.search);
   const eventCode = String(params.get('event') || params.get('kodeEvent') || '').trim();
   const grade = String(params.get('jenjang') || '').trim();
