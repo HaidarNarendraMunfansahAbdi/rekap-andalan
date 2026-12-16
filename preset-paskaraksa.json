@@ -1,0 +1,1374 @@
+{
+ "_catatan": "Preset hasil ekstraksi FORM_LKBB_PASKARAKSA.xlsx. Pilihan nilai per butir bersifat eksplisit (tidak seragam antar butir). Label grup K/C/B/SB dari file; kepanjangannya diasumsikan Kurang/Cukup/Baik/Sangat Baik. Setiap butir juga boleh diberi nilai 0.",
+ "nama": "LKBB Paskaraksa Vol.4 (preset)",
+ "opsi_nol": true,
+ "aspek": [
+  {
+   "kode": "PBB",
+   "nama": "PBB",
+   "kejuaraan": [
+    "PERINGKAT",
+    "UMUM"
+   ],
+   "jumlah_juri": 3,
+   "pagu_per_juri": 1260,
+   "grup_pilihan": [
+    [
+     "K",
+     2
+    ],
+    [
+     "C",
+     3
+    ],
+    [
+     "B",
+     3
+    ],
+    [
+     "SB",
+     1
+    ]
+   ],
+   "butir": [
+    {
+     "no": 1,
+     "nama": "Berkumpul (Bersaf)",
+     "max": 61,
+     "pilihan": [
+      18,
+      23,
+      29,
+      34,
+      39,
+      45,
+      50,
+      55,
+      61
+     ]
+    },
+    {
+     "no": 2,
+     "nama": "Sikap sempurna",
+     "max": 24,
+     "pilihan": [
+      5,
+      7,
+      10,
+      12,
+      14,
+      17,
+      19,
+      21,
+      24
+     ]
+    },
+    {
+     "no": 3,
+     "nama": "Hormat",
+     "max": 28,
+     "pilihan": [
+      9,
+      11,
+      14,
+      16,
+      18,
+      21,
+      23,
+      25,
+      28
+     ]
+    },
+    {
+     "no": 4,
+     "nama": "Hitung",
+     "max": 26,
+     "pilihan": [
+      7,
+      9,
+      12,
+      14,
+      16,
+      19,
+      21,
+      23,
+      26
+     ]
+    },
+    {
+     "no": 5,
+     "nama": "Parade periksa kerapian (Istirahat biasa)",
+     "max": 60,
+     "pilihan": [
+      17,
+      22,
+      28,
+      33,
+      38,
+      44,
+      49,
+      54,
+      60
+     ]
+    },
+    {
+     "no": 6,
+     "nama": "Setengah lengan lencang kanan",
+     "max": 38,
+     "pilihan": [
+      11,
+      14,
+      18,
+      21,
+      24,
+      28,
+      31,
+      34,
+      38
+     ]
+    },
+    {
+     "no": 7,
+     "nama": "Lencang kanan",
+     "max": 38,
+     "pilihan": [
+      11,
+      14,
+      18,
+      21,
+      24,
+      28,
+      31,
+      34,
+      38
+     ]
+    },
+    {
+     "no": 8,
+     "nama": "3 Langkah ke kanan",
+     "max": 36,
+     "pilihan": [
+      9,
+      12,
+      16,
+      19,
+      22,
+      26,
+      29,
+      32,
+      36
+     ]
+    },
+    {
+     "no": 9,
+     "nama": "3 Langkah ke belakang",
+     "max": 39,
+     "pilihan": [
+      12,
+      15,
+      19,
+      22,
+      25,
+      29,
+      32,
+      35,
+      39
+     ]
+    },
+    {
+     "no": 10,
+     "nama": "3 Langkah ke kiri",
+     "max": 36,
+     "pilihan": [
+      9,
+      12,
+      16,
+      19,
+      22,
+      26,
+      29,
+      32,
+      36
+     ]
+    },
+    {
+     "no": 11,
+     "nama": "3 Langkah ke depan",
+     "max": 38,
+     "pilihan": [
+      11,
+      14,
+      18,
+      21,
+      24,
+      28,
+      31,
+      34,
+      38
+     ]
+    },
+    {
+     "no": 12,
+     "nama": "Balik kanan",
+     "max": 32,
+     "pilihan": [
+      13,
+      15,
+      18,
+      20,
+      22,
+      25,
+      27,
+      29,
+      32
+     ]
+    },
+    {
+     "no": 13,
+     "nama": "Jalan di tempat",
+     "max": 35,
+     "pilihan": [
+      8,
+      11,
+      15,
+      18,
+      21,
+      25,
+      28,
+      31,
+      35
+     ]
+    },
+    {
+     "no": 14,
+     "nama": "Hadap kiri henti",
+     "max": 34,
+     "pilihan": [
+      7,
+      10,
+      14,
+      17,
+      20,
+      24,
+      27,
+      30,
+      34
+     ]
+    },
+    {
+     "no": 15,
+     "nama": "Lencang depan",
+     "max": 28,
+     "pilihan": [
+      9,
+      11,
+      14,
+      16,
+      18,
+      21,
+      23,
+      25,
+      28
+     ]
+    },
+    {
+     "no": 16,
+     "nama": "Langkah biasa",
+     "max": 42,
+     "pilihan": [
+      15,
+      18,
+      22,
+      25,
+      28,
+      32,
+      35,
+      38,
+      42
+     ]
+    },
+    {
+     "no": 17,
+     "nama": "Ganti langkah",
+     "max": 47,
+     "pilihan": [
+      12,
+      16,
+      21,
+      25,
+      29,
+      34,
+      38,
+      42,
+      47
+     ]
+    },
+    {
+     "no": 18,
+     "nama": "Belok kanan",
+     "max": 50,
+     "pilihan": [
+      15,
+      19,
+      24,
+      28,
+      32,
+      37,
+      41,
+      45,
+      50
+     ]
+    },
+    {
+     "no": 19,
+     "nama": "Tiap-tiap banjar 2x belok kanan",
+     "max": 54,
+     "pilihan": [
+      19,
+      23,
+      28,
+      32,
+      36,
+      41,
+      45,
+      49,
+      54
+     ]
+    },
+    {
+     "no": 20,
+     "nama": "Belok kiri",
+     "max": 50,
+     "pilihan": [
+      15,
+      19,
+      24,
+      28,
+      32,
+      37,
+      41,
+      45,
+      50
+     ]
+    },
+    {
+     "no": 21,
+     "nama": "Langkah tegap",
+     "max": 42,
+     "pilihan": [
+      15,
+      18,
+      22,
+      25,
+      28,
+      32,
+      35,
+      38,
+      42
+     ]
+    },
+    {
+     "no": 22,
+     "nama": "Hormat kanan",
+     "max": 56,
+     "pilihan": [
+      21,
+      25,
+      30,
+      34,
+      38,
+      43,
+      47,
+      51,
+      56
+     ]
+    },
+    {
+     "no": 23,
+     "nama": "2x Belok kiri (Langkah biasa)",
+     "max": 55,
+     "pilihan": [
+      20,
+      24,
+      29,
+      33,
+      37,
+      42,
+      46,
+      50,
+      55
+     ]
+    },
+    {
+     "no": 24,
+     "nama": "Langkah perlahan",
+     "max": 49,
+     "pilihan": [
+      14,
+      18,
+      23,
+      27,
+      31,
+      36,
+      40,
+      44,
+      49
+     ]
+    },
+    {
+     "no": 25,
+     "nama": "Tiap-tiap banjar 2x belok kiri",
+     "max": 54,
+     "pilihan": [
+      19,
+      23,
+      28,
+      32,
+      36,
+      41,
+      45,
+      49,
+      54
+     ]
+    },
+    {
+     "no": 26,
+     "nama": "Langkah lari",
+     "max": 58,
+     "pilihan": [
+      23,
+      27,
+      32,
+      36,
+      40,
+      45,
+      49,
+      53,
+      58
+     ]
+    },
+    {
+     "no": 27,
+     "nama": "2x Belok kanan (Langkah biasa)",
+     "max": 55,
+     "pilihan": [
+      20,
+      24,
+      29,
+      33,
+      37,
+      42,
+      46,
+      50,
+      55
+     ]
+    },
+    {
+     "no": 28,
+     "nama": "Hadap kiri henti",
+     "max": 32,
+     "pilihan": [
+      5,
+      8,
+      12,
+      15,
+      18,
+      22,
+      25,
+      28,
+      32
+     ]
+    },
+    {
+     "no": 29,
+     "nama": "Bubar",
+     "max": 63,
+     "pilihan": [
+      20,
+      25,
+      31,
+      36,
+      41,
+      47,
+      52,
+      57,
+      63
+     ]
+    }
+   ]
+  },
+  {
+   "kode": "DANTON",
+   "nama": "Danton",
+   "kejuaraan": [
+    "PERINGKAT",
+    "UMUM"
+   ],
+   "jumlah_juri": 3,
+   "pagu_per_juri": 140,
+   "grup_pilihan": [
+    [
+     "K",
+     2
+    ],
+    [
+     "C",
+     3
+    ],
+    [
+     "B",
+     3
+    ],
+    [
+     "SB",
+     1
+    ]
+   ],
+   "butir": [
+    {
+     "no": 1,
+     "nama": "Sikap",
+     "max": 25,
+     "pilihan": [
+      6,
+      8,
+      11,
+      13,
+      15,
+      18,
+      20,
+      22,
+      25
+     ]
+    },
+    {
+     "no": 2,
+     "nama": "Kelantangan/Kejelasan Suara",
+     "max": 25,
+     "pilihan": [
+      6,
+      8,
+      11,
+      13,
+      15,
+      18,
+      20,
+      22,
+      25
+     ]
+    },
+    {
+     "no": 3,
+     "nama": "Artikulasi & Intonasi",
+     "max": 29,
+     "pilihan": [
+      10,
+      12,
+      15,
+      17,
+      19,
+      22,
+      24,
+      26,
+      29
+     ]
+    },
+    {
+     "no": 4,
+     "nama": "Penguasaan Materi",
+     "max": 31,
+     "pilihan": [
+      12,
+      14,
+      17,
+      19,
+      21,
+      24,
+      26,
+      28,
+      31
+     ]
+    },
+    {
+     "no": 5,
+     "nama": "Penguasaan Lapangan dan Pasukan",
+     "max": 30,
+     "pilihan": [
+      11,
+      13,
+      16,
+      18,
+      20,
+      23,
+      25,
+      27,
+      30
+     ]
+    }
+   ]
+  },
+  {
+   "kode": "VARIASI",
+   "nama": "Variasi",
+   "kejuaraan": [
+    "UMUM"
+   ],
+   "jumlah_juri": 2,
+   "pagu_per_juri": 150,
+   "grup_pilihan": [
+    [
+     "PERBAIKI",
+     1
+    ],
+    [
+     "TINGKATKAN",
+     2
+    ],
+    [
+     "PENAMPILAN BAIK",
+     2
+    ],
+    [
+     "TERBAIK",
+     1
+    ]
+   ],
+   "butir": [
+    {
+     "no": 1,
+     "nama": "Opening",
+     "max": 18,
+     "pilihan": [
+      11,
+      12,
+      13,
+      15,
+      16,
+      18
+     ]
+    },
+    {
+     "no": 2,
+     "nama": "Dinamika Gerakan",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 3,
+     "nama": "Ragam Gerakan",
+     "max": 13,
+     "pilihan": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ]
+    },
+    {
+     "no": 4,
+     "nama": "Volume / Eksplorasi Lapangan",
+     "max": 11,
+     "pilihan": [
+      6,
+      7,
+      8,
+      9,
+      10,
+      11
+     ]
+    },
+    {
+     "no": 5,
+     "nama": "Unsur Pbb",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 6,
+     "nama": "Kerapihan Barisan",
+     "max": 14,
+     "pilihan": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ]
+    },
+    {
+     "no": 7,
+     "nama": "Kekompakan Dan Detail Gerakan",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 8,
+     "nama": "Estetika Dan Kesesuaian Gerakan",
+     "max": 14,
+     "pilihan": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ]
+    },
+    {
+     "no": 9,
+     "nama": "Kreativitas (Tema, Konsep Gerakan, Dan Alur Cerita)",
+     "max": 20,
+     "pilihan": [
+      13,
+      14,
+      15,
+      17,
+      18,
+      20
+     ]
+    },
+    {
+     "no": 10,
+     "nama": "Ekspresi (Pembawaan Dan Penjiwaan)",
+     "max": 12,
+     "pilihan": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ]
+    }
+   ]
+  },
+  {
+   "kode": "FORMASI",
+   "nama": "Formasi",
+   "kejuaraan": [
+    "UMUM"
+   ],
+   "jumlah_juri": 2,
+   "pagu_per_juri": 200,
+   "grup_pilihan": [
+    [
+     "PERBAIKI",
+     1
+    ],
+    [
+     "TINGKATKAN",
+     2
+    ],
+    [
+     "PENAMPILAN BAIK",
+     2
+    ],
+    [
+     "TERBAIK",
+     1
+    ]
+   ],
+   "butir": [
+    {
+     "no": 1,
+     "nama": "Dinamika Struktur (Buka Formasi)",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 2,
+     "nama": "Ragam Gerakan (Buka Formasi)",
+     "max": 13,
+     "pilihan": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ]
+    },
+    {
+     "no": 3,
+     "nama": "Bentuk Akhir Formasi",
+     "max": 18,
+     "pilihan": [
+      11,
+      12,
+      13,
+      15,
+      16,
+      18
+     ]
+    },
+    {
+     "no": 4,
+     "nama": "Pesan Yang Disampaikan",
+     "max": 14,
+     "pilihan": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ]
+    },
+    {
+     "no": 5,
+     "nama": "Dinamika Struktur (Tutup Formasi)",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 6,
+     "nama": "Ragam Gerakan (Tutup Formasi)",
+     "max": 13,
+     "pilihan": [
+      8,
+      9,
+      10,
+      11,
+      12,
+      13
+     ]
+    },
+    {
+     "no": 7,
+     "nama": "Unsur Pbb",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 8,
+     "nama": "Kerapihan Barisan",
+     "max": 14,
+     "pilihan": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ]
+    },
+    {
+     "no": 9,
+     "nama": "Kekompakan & Detail Gerakan",
+     "max": 16,
+     "pilihan": [
+      9,
+      10,
+      11,
+      13,
+      14,
+      16
+     ]
+    },
+    {
+     "no": 10,
+     "nama": "Estetika Dan Kesesuaian Gerakan",
+     "max": 14,
+     "pilihan": [
+      9,
+      10,
+      11,
+      12,
+      13,
+      14
+     ]
+    },
+    {
+     "no": 11,
+     "nama": "Kreativitas (Tema, Konsep Gerakan, Dan Alur Cerita)",
+     "max": 20,
+     "pilihan": [
+      13,
+      14,
+      15,
+      17,
+      18,
+      20
+     ]
+    },
+    {
+     "no": 12,
+     "nama": "Ekspresi (Pembawaan Dan Penjiwaan)",
+     "max": 12,
+     "pilihan": [
+      7,
+      8,
+      9,
+      10,
+      11,
+      12
+     ]
+    },
+    {
+     "no": 13,
+     "nama": "Ending Celebration",
+     "max": 18,
+     "pilihan": [
+      11,
+      12,
+      13,
+      15,
+      16,
+      18
+     ]
+    }
+   ]
+  },
+  {
+   "kode": "KOSTUM",
+   "nama": "Kostum",
+   "kejuaraan": [
+    "UMUM"
+   ],
+   "jumlah_juri": 1,
+   "pagu_per_juri": 90,
+   "grup_pilihan": [
+    [
+     "K",
+     1
+    ],
+    [
+     "C",
+     2
+    ],
+    [
+     "B",
+     2
+    ],
+    [
+     "SB",
+     1
+    ]
+   ],
+   "butir": [
+    {
+     "no": 1,
+     "nama": "Kesesuaian gender / konsep",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 2,
+     "nama": "Keselarasan penutup kepala dan kostum",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 3,
+     "nama": "Kesesuaian bahan, model baju dan model celana",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 4,
+     "nama": "Body fitting /ukuran baju",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 5,
+     "nama": "Cutting",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 6,
+     "nama": "Desain kostum",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 7,
+     "nama": "Keselarasan kostum dan konsep tema",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 8,
+     "nama": "Keselarasan warna/paduan warna",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 9,
+     "nama": "Kharisma pembawaan kostum",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 10,
+     "nama": "Kesopanan",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 11,
+     "nama": "Kesesuaian ukuran sepatu",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 12,
+     "nama": "Kesesuaian atribut dengan desain kostum",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 13,
+     "nama": "Kerapian dan kebersihan",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 14,
+     "nama": "Kekuatan atribut dan kostum",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    },
+    {
+     "no": 15,
+     "nama": "All Perform",
+     "max": 6,
+     "pilihan": [
+      1,
+      2,
+      3,
+      4,
+      5,
+      6
+     ]
+    }
+   ]
+  }
+ ],
+ "penugasan_juri_contoh": [
+  {
+   "juri": "Juri 1",
+   "form": [
+    "PBB",
+    "DANTON"
+   ]
+  },
+  {
+   "juri": "Juri 2",
+   "form": [
+    "PBB",
+    "DANTON",
+    "VARIASI",
+    "FORMASI"
+   ]
+  },
+  {
+   "juri": "Juri 3",
+   "form": [
+    "PBB",
+    "DANTON",
+    "VARIASI",
+    "FORMASI"
+   ]
+  },
+  {
+   "juri": "Juri Kostum",
+   "form": [
+    "KOSTUM"
+   ]
+  }
+ ],
+ "agregasi": "JUMLAH seluruh juri (bukan rata-rata)",
+ "pagu_total": {
+  "PERINGKAT": 4200,
+  "UMUM": 4990
+ },
+ "waktu": {
+  "maks_detik": 570,
+  "denda_lebih": {
+   "poin": 5,
+   "per": "DETIK",
+   "ranah": "PERINGKAT"
+  },
+  "min_detik": null,
+  "aturan_kurang_dari_min": null,
+  "_catatan": "Aturan minimum belum didefinisikan di file; lihat pertanyaan di dokumen."
+ },
+ "penalti": [
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Terlambat registrasi / check in",
+   "poin": 10,
+   "per": "MENIT"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Tidak mengikuti apel",
+   "poin": 50,
+   "per": "KEJADIAN"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Tidak di DP 1 setelah 3x pemanggilan tampil",
+   "poin": 100,
+   "per": "KEJADIAN"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Melebihi waktu tampil",
+   "poin": 5,
+   "per": "DETIK",
+   "otomatis_dari": "stopwatch"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Pasukan tidak lengkap saat tampil",
+   "poin": 50,
+   "per": "ORANG"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Menginjak / melewati garis batas arena",
+   "poin": 10,
+   "per": "ORANG"
+  },
+  {
+   "ranah": "PERINGKAT",
+   "nama": "Pemalsuan anggota pasukan",
+   "diskualifikasi": true
+  },
+  {
+   "ranah": "UMUM",
+   "nama": "Berkas administrasi tidak lengkap",
+   "poin": 50,
+   "per": "KEJADIAN"
+  },
+  {
+   "ranah": "UMUM",
+   "nama": "Tidak mengumpulkan trashbag",
+   "poin": 20,
+   "per": "KEJADIAN"
+  },
+  {
+   "ranah": "UMUM",
+   "nama": "Merusak fasilitas",
+   "poin": 100,
+   "per": "KEJADIAN"
+  }
+ ],
+ "kejuaraan": [
+  {
+   "nama": "Juara Peringkat (Utama/Harapan)",
+   "nilai": "PBB + DANTON - penalti PERINGKAT",
+   "tie_break": [
+    "total",
+    "PBB"
+   ]
+  },
+  {
+   "nama": "Juara Umum",
+   "nilai": "Total Peringkat + VARIASI + FORMASI + KOSTUM - penalti UMUM",
+   "tie_break": [
+    "total umum",
+    "total peringkat",
+    "PBB"
+   ]
+  },
+  {
+   "nama": "Best PBB",
+   "nilai": "PBB",
+   "tie_break": [
+    "PBB",
+    "DANTON"
+   ]
+  },
+  {
+   "nama": "Best Danton",
+   "nilai": "DANTON",
+   "tie_break": [
+    "DANTON",
+    "PBB"
+   ]
+  },
+  {
+   "nama": "Best Variasi",
+   "nilai": "VARIASI",
+   "tie_break": [
+    "VARIASI",
+    "PBB",
+    "DANTON"
+   ]
+  },
+  {
+   "nama": "Best Formasi",
+   "nilai": "FORMASI",
+   "tie_break": [
+    "FORMASI",
+    "PBB",
+    "DANTON"
+   ]
+  },
+  {
+   "nama": "Best Kostum",
+   "nilai": "KOSTUM",
+   "tie_break": [
+    "KOSTUM",
+    "PBB",
+    "DANTON"
+   ]
+  },
+  {
+   "nama": "Pasukan Favorit",
+   "nilai": "input MANUAL (angka vote/like)",
+   "tie_break": [
+    "nilai",
+    "urutan input"
+   ]
+  }
+ ],
+ "_catatan_seri_akhir": "Di Excel, seri total diselesaikan oleh urutan baris (RANK + COUNTIF), yaitu nomor tampil lebih kecil menang. Perlu dikonfirmasi apakah ini aturan resmi."
+}

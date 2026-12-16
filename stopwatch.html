@@ -1,0 +1,67 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
+  <meta name="theme-color" content="#0D1B2A">
+  <title>Stopwatch — Rekap Andalan</title>
+  <link rel="manifest" href="manifest.json">
+  <link rel="stylesheet" href="css/style.css">
+</head>
+<body class="stopwatch-page">
+  <header class="stopwatch-topbar">
+    <div class="stopwatch-topbar-title">
+      <strong id="stopwatch-event-name">Stopwatch Event</strong>
+      <span id="stopwatch-sync" role="status">Memuat data...</span>
+    </div>
+    <div class="stopwatch-menu-wrap">
+      <button type="button" class="btn btn-outline" id="stopwatch-menu-toggle"
+        aria-expanded="false" aria-controls="stopwatch-menu">Menu</button>
+      <nav class="stopwatch-menu" id="stopwatch-menu" aria-label="Menu akun" hidden>
+        <button type="button" id="stopwatch-logout">Keluar</button>
+      </nav>
+    </div>
+  </header>
+  <main class="stopwatch-main">
+    <section class="card stopwatch-team-card">
+      <label class="field" for="stopwatch-team-select">
+        <span>Pilih regu</span>
+        <select class="input" id="stopwatch-team-select" aria-label="Pilih regu" disabled>
+          <option value="">Memuat daftar regu...</option>
+        </select>
+      </label>
+      <p class="stopwatch-team-summary" id="stopwatch-team-summary">Memuat peserta...</p>
+    </section>
+
+    <section class="card stopwatch-console" aria-label="Pencatat waktu tampil">
+      <div class="stopwatch-time-bounds">
+        <span>Batas maksimum <strong id="stopwatch-max">—</strong></span>
+        <span id="stopwatch-min-wrap" hidden>Batas minimum <strong id="stopwatch-min">—</strong></span>
+      </div>
+      <output class="stopwatch-clock" id="stopwatch-clock" role="timer"
+        aria-label="Waktu tampil">00:00.0</output>
+      <div class="stopwatch-time-state state-safe" id="stopwatch-time-state"
+        role="status" aria-live="polite">Aman</div>
+      <p class="stopwatch-impact" id="stopwatch-impact"></p>
+      <p class="stopwatch-record-state" id="stopwatch-record-state" aria-live="polite"></p>
+      <div class="stopwatch-actions">
+        <button type="button" class="btn btn-navy stopwatch-action" id="stopwatch-start" disabled>Mulai</button>
+        <button type="button" class="btn btn-primary stopwatch-action" id="stopwatch-stop" disabled>Berhenti</button>
+        <button type="button" class="btn btn-outline stopwatch-action" id="stopwatch-reset" disabled>Reset</button>
+      </div>
+      <button type="button" class="btn btn-primary stopwatch-save" id="stopwatch-save" hidden>
+        Simpan Waktu
+      </button>
+      <button type="button" class="btn btn-outline stopwatch-retry" id="stopwatch-retry" hidden>
+        Coba Sinkron Lagi
+      </button>
+    </section>
+    <p class="stopwatch-message" id="stopwatch-message" role="status" aria-live="polite"></p>
+  </main>
+  <script src="js/config.js"></script>
+  <script src="js/api.js"></script>
+  <script src="js/db-sync.js"></script>
+  <script src="js/auth.js"></script>
+  <script src="js/stopwatch.js"></script>
+</body>
+</html>

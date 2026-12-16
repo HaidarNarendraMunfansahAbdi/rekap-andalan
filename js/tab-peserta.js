@@ -3,6 +3,7 @@
   'use strict';
 
   const JENJANG = (global.RekapConfig && global.RekapConfig.JENJANG_LIST) || [];
+  const JURI_TASKS = ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM', 'PENGURANGAN', 'REKAP'];
   const drafts = Object.create(null);
   const dirty = Object.create(null);
 
@@ -24,13 +25,14 @@
   function participantData(ctx, jenjang) {
     return rowsOf(ctx, 'Peserta').filter(function (row) {
       return String(row[1] || '').trim() === jenjang &&
-        row.slice(0, 7).some(function (value) { return String(value == null ? '' : value).trim() !== ''; });
+        row.slice(0, 8).some(function (value) { return String(value == null ? '' : value).trim() !== ''; });
     }).map(function (row) {
       return {
         noTampil: String(row[0] || '').trim(),
         jenjang: jenjang,
         namaTim: String(row[2] || '').trim(),
         namaSekolah: String(row[3] || '').trim(),
+        regu: String(row[7] || '').trim(),
         namaPelatih: String(row[4] || '').trim(),
         waPelatih: String(row[5] || '').trim(),
         status: String(row[6] || 'Terdaftar').trim()
@@ -127,12 +129,13 @@
 
   function renderParticipantRows(rows) {
     if (!rows.length) {
-      return '<tr><td class="sticky-left" colspan="7">Belum ada peserta pada jenjang ini.</td></tr>';
+      return '<tr><td class="sticky-left" colspan="8">Belum ada peserta pada jenjang ini.</td></tr>';
     }
     return rows.map(function (row, index) {
       return '<tr>' +
         '<td class="sticky-left">' + esc(row.noTampil || 'Belum diundi') + '</td>' +
-        '<td class="sticky-school">' + esc(row.namaSekolah) + '</td>' +
+        '<td class="sticky-school">' + esc(row.namaSekolah + (row.regu ? ' (' + row.regu + ')' : '')) + '</td>' +
+        '<td>' + esc(row.regu || '-') + '</td>' +
         '<td>' + esc(row.namaTim) + '</td>' +
         '<td>' + esc(row.namaPelatih) + '</td>' +
         '<td>' + esc(row.waPelatih) + '</td>' +
@@ -145,104 +148,135 @@
     }).join('');
   }
 
-  function renderOrganizerRows(ctx) {
-    const overview = (ctx.state && ctx.state.overview) || {};
-    let extras = [];
-    try {
-      extras = JSON.parse(overview.Akun_Penyelenggara_JSON || '[]');
-      if (!Array.isArray(extras)) throw new Error('Daftar bukan array.');
-    } catch (error) {
-      return '<p class="hint">Data akun Penyelenggara tidak valid. Periksa Overview pada database event.</p>';
-    }
-
-    const mainUsername = String(overview.Penyelenggara_Username || '').trim();
-    const accounts = [{
-      primary: true,
-      oldUsername: mainUsername,
-      username: mainUsername,
-      nama: String(overview.Penyelenggara_Nama || '').trim()
-    }].concat(extras.map(function (account) {
-      return {
-        primary: false,
-        oldUsername: String(account.username || '').trim(),
-        username: String(account.username || '').trim(),
-        nama: String(account.nama || '').trim()
-      };
-    }));
-
+  function renderOrganizerRows(accounts) {
+    if (!accounts.length) return '<p class="hint">Belum ada akun Penyelenggara.</p>';
     return accounts.map(function (account) {
-      return '<div class="account-row organizer-account-row" data-primary="' + (account.primary ? '1' : '0') +
-        '" data-old-username="' + esc(account.oldUsername) + '">' +
-        '<span class="badge ' + (account.primary ? 'badge-steel' : 'badge-amber') + '">' +
-          (account.primary ? 'Akun Utama' : 'Penyelenggara Tambahan') + '</span>' +
+      const username = String(account.username || '');
+      const eventCount = Number(account.eventCount) || 0;
+      const status = String(account.status || 'Aktif');
+      return '<div class="account-row organizer-account-row" data-old-username="' + esc(username) +
+        '" data-event-count="' + eventCount + '">' +
+        '<span class="badge ' + (status === 'Aktif' ? 'badge-emerald' : 'badge-amber') + '">' +
+          esc(status) + ' · ' + eventCount + ' event</span>' +
         '<label class="field"><span>Username</span><input class="input organizer-username" value="' +
-          esc(account.username) + '" required></label>' +
+          esc(username) + '" readonly required></label>' +
         '<label class="field"><span>Nama</span><input class="input organizer-name" value="' +
-          esc(account.nama) + '" required></label>' +
-        '<label class="field"><span>PIN ' + (account.oldUsername ? '(kosongkan jika tetap)' : '4–6 digit') +
+          esc(account.nama || '') + '" required></label>' +
+        '<label class="field"><span>PIN ' + (account.hasPin ? '(kosongkan jika tetap)' : '4–6 digit') +
           '</span><input class="input organizer-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" autocomplete="new-password"></label>' +
-        (account.primary
-          ? '<span class="hint">Akun utama wajib dipertahankan.</span>'
-          : '<button type="button" class="btn btn-sm btn-outline" data-organizer-remove>Hapus</button>') +
+        '<label class="field"><span>Status</span><select class="input organizer-status">' +
+          '<option value="Aktif"' + (status === 'Aktif' ? ' selected' : '') + '>Aktif</option>' +
+          '<option value="Nonaktif"' + (status !== 'Aktif' ? ' selected' : '') + '>Nonaktif</option>' +
+        '</select></label>' +
+        '<button type="button" class="btn btn-sm btn-outline" data-organizer-remove' +
+          (eventCount ? ' disabled title="Akun ini masih memiliki event."' : '') + '>Hapus</button>' +
       '</div>';
     }).join('');
   }
 
-  function renderAspectChecks(aspects, assigned, index) {
-    if (!aspects.length) return '<p class="hint">Aspek penilaian belum tersedia di Tab 3.</p>';
-    return aspects.map(function (aspect) {
-      const checked = assigned.indexOf(aspect.kode) !== -1 ? ' checked' : '';
-      return '<label class="ov-check"><input class="juri-aspect" type="checkbox" value="' +
-        esc(aspect.kode) + '" data-jenjang="' + esc(aspect.jenjang) +
-        '" name="juri-aspek-' + index + '"' + checked + '> ' +
-        esc(aspect.nama || aspect.kode) + (aspect.jenjang ? ' (' + esc(aspect.jenjang) + ')' : '') + '</label>';
+  function renderTaskChecks(tasks, index) {
+    return JURI_TASKS.map(function (task) {
+      const checked = tasks.indexOf(task) !== -1 ? ' checked' : '';
+      return '<label class="ov-check"><input class="juri-task" type="checkbox" value="' +
+        task + '" name="juri-tugas-' + index + '"' + checked + '> ' + task + '</label>';
     }).join('');
+  }
+
+  function renderJuriAccountRow(row, index, jenjangList) {
+    const type = String(row[8] || 'JURI').trim().toUpperCase() === 'STOPWATCH' ? 'STOPWATCH' : 'JURI';
+    const savedTasks = parseAspects(row[7]);
+    const legacyAspects = parseAspects(row[5]);
+    const tasks = savedTasks.length
+      ? savedTasks
+      : legacyAspects.length ? JURI_TASKS.slice(0, 3) : [];
+    const assignedJenjang = jenjangList.indexOf(String(row[4] || '').trim()) !== -1
+      ? String(row[4]).trim()
+      : (jenjangList[0] || '');
+    const isExisting = Boolean(String(row[2] || '').trim());
+    const gradeOptions = jenjangList.map(function (jenjang) {
+      return '<option value="' + esc(jenjang) + '"' +
+        (jenjang === assignedJenjang ? ' selected' : '') + '>' + esc(jenjang) + '</option>';
+    }).join('');
+    return '<div class="juri-account-row" data-juri-no="' + esc(row[0] || '') +
+      '" data-old-username="' + esc(row[2] || '') + '">' +
+      '<div class="account-row-head"><b>Akun ' + esc(row[0] || 'Baru') + '</b>' +
+        '<button type="button" class="btn btn-sm btn-outline" data-juri-remove>Hapus</button></div>' +
+      '<div class="form-row cols-2">' +
+        '<label class="field"><span>Jenis Akun</span><select class="input juri-type">' +
+          '<option value="JURI"' + (type === 'JURI' ? ' selected' : '') + '>Juri</option>' +
+          '<option value="STOPWATCH"' + (type === 'STOPWATCH' ? ' selected' : '') + '>Juri Stopwatch</option>' +
+        '</select></label>' +
+        '<label class="field"><span>Nama</span><input class="input juri-name" value="' + esc(row[1] || '') + '" required></label>' +
+        '<label class="field"><span>Username</span><input class="input juri-username" value="' + esc(row[2] || '') + '" required></label>' +
+        '<label class="field"><span>PIN ' + (isExisting ? '(kosongkan jika tetap)' : '4–6 digit') +
+          '</span><input class="input juri-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" autocomplete="new-password"></label>' +
+        '<label class="field juri-grade-wrap"><span>Jenjang Tugas</span><select class="input juri-jenjang">' +
+          (gradeOptions || '<option value="">Belum ada jenjang aktif</option>') + '</select></label>' +
+        '<label class="field"><span>Status</span><select class="input juri-status">' +
+          '<option value="Aktif"' + (/non/i.test(String(row[6] || '')) ? '' : ' selected') + '>Aktif</option>' +
+          '<option value="Nonaktif"' + (/non/i.test(String(row[6] || '')) ? ' selected' : '') + '>Nonaktif</option>' +
+        '</select></label>' +
+      '</div>' +
+      '<fieldset class="field juri-tasks"><legend>Tugas Juri</legend>' +
+        renderTaskChecks(tasks, index) +
+      '</fieldset>' +
+    '</div>';
+  }
+
+  function juryFormationSummary(ctx) {
+    const rows = rowsOf(ctx, 'Daftar_Juri');
+    const aspects = rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
+      return String(row[0] || '').trim() && String(row[3] || '').trim();
+    });
+    const aspectTab = ctx.state && ctx.state.tabs ? ctx.state.tabs.Aspek_Penilaian : null;
+    const aspectHeaders = aspectTab && Array.isArray(aspectTab.headers) ? aspectTab.headers : [];
+    const juryCountIndex = aspectHeaders.map(function (header) {
+      return String(header || '').trim().toLowerCase();
+    }).indexOf('jumlah_juri');
+    const overview = (ctx.state && ctx.state.overview) || {};
+    const gradeKey = function (grade) {
+      return String(grade || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '');
+    };
+    const taskForAspect = function (row) {
+      const keys = [String(row[0] || ''), String(row[1] || '')].map(function (value) {
+        return value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      });
+      return JURI_TASKS.slice(0, 3).find(function (task) {
+        const aliases = task === 'PBB_DANTON' ? ['PBB_DANTON', 'PBB', 'DANTON']
+          : task === 'VARIASI_FORMASI' ? ['VARIASI_FORMASI', 'VARIASI', 'FORMASI']
+            : [task];
+        return aliases.some(function (alias) {
+          return keys.indexOf(alias.replace(/[^A-Z0-9]/g, '')) !== -1;
+        });
+      }) || '';
+    };
+    if (!aspects.length) return '<p class="hint">Aspek penilaian belum diatur di Tab 3A.</p>';
+    return '<ul class="jury-formation-list">' + aspects.map(function (aspect) {
+      const task = taskForAspect(aspect);
+      const grade = String(aspect[3] || '').trim();
+      if (!task) return '<li>' + esc(aspect[1] || aspect[0]) + ' (' + esc(grade) +
+        '): tugas belum dipetakan</li>';
+      const countKey = 'Jumlah_Juri_' + gradeKey(grade);
+      const aspectJuryCount = juryCountIndex >= 0 ? aspect[juryCountIndex] : 0;
+      const required = Math.max(1, Number(aspectJuryCount || overview[countKey] ||
+        overview.Jumlah_Juri) || 3);
+      const assigned = rows.filter(function (row) {
+        const type = String(row[8] || 'JURI').trim().toUpperCase();
+        return type === 'JURI' && String(row[4] || '').trim() === grade &&
+          parseAspects(row[7]).indexOf(task) !== -1;
+      }).length;
+      return '<li>' + esc(aspect[1] || aspect[0]) + ' (' + esc(grade) + '): ' +
+        assigned + '/' + required + ' juri terpenuhi</li>';
+    }).join('') + '</ul>';
   }
 
   function renderJuriRows(ctx, jenjangList) {
-    const aspects = rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
-      return String(row[0] || '').trim();
-    }).map(function (row) {
-      return {
-        kode: String(row[0] || '').trim(),
-        nama: String(row[1] || '').trim(),
-        jenjang: String(row[3] || '').trim()
-      };
-    });
     const rows = rowsOf(ctx, 'Daftar_Juri').filter(function (row) {
       return row.slice(0, 3).some(function (value) { return String(value || '').trim(); });
     });
-    if (!rows.length) rows.push(['', '', '', '', '', '', 'Aktif']);
+    if (!rows.length) rows.push(['', '', '', '', '', '', 'Aktif', '', 'JURI']);
     return rows.map(function (row, index) {
-      const assigned = parseAspects(row[5]);
-      const assignedJenjang = jenjangList.indexOf(String(row[4] || '').trim()) !== -1
-        ? String(row[4]).trim()
-        : (jenjangList[0] || '');
-      const isExisting = Boolean(String(row[2] || '').trim());
-      const gradeOptions = jenjangList.map(function (jenjang) {
-        return '<option value="' + esc(jenjang) + '"' +
-          (jenjang === assignedJenjang ? ' selected' : '') + '>' + esc(jenjang) + '</option>';
-      }).join('');
-      return '<div class="juri-account-row" data-juri-no="' + esc(row[0] || '') +
-        '" data-old-username="' + esc(row[2] || '') + '">' +
-        '<div class="account-row-head"><b>Juri ' + esc(row[0] || 'Baru') + '</b>' +
-          '<button type="button" class="btn btn-sm btn-outline" data-juri-remove>Hapus</button></div>' +
-        '<div class="form-row cols-2">' +
-          '<label class="field"><span>Nama Juri</span><input class="input juri-name" value="' + esc(row[1] || '') + '" required></label>' +
-          '<label class="field"><span>Username</span><input class="input juri-username" value="' + esc(row[2] || '') + '" required></label>' +
-          '<label class="field"><span>PIN ' + (isExisting ? '(kosongkan jika tetap)' : '4–6 digit') +
-            '</span><input class="input juri-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" autocomplete="new-password"></label>' +
-          '<label class="field"><span>Jenjang Tugas</span><select class="input juri-jenjang" required>' +
-            (gradeOptions || '<option value="">Belum ada jenjang aktif</option>') + '</select></label>' +
-          '<label class="field"><span>Status</span><select class="input juri-status">' +
-            '<option value="Aktif"' + (/non/i.test(String(row[6] || '')) ? '' : ' selected') + '>Aktif</option>' +
-            '<option value="Nonaktif"' + (/non/i.test(String(row[6] || '')) ? ' selected' : '') + '>Nonaktif</option>' +
-          '</select></label>' +
-        '</div>' +
-        '<fieldset class="field juri-aspects"><legend>Penugasan Aspek</legend>' +
-          renderAspectChecks(aspects, assigned, index) +
-        '</fieldset>' +
-      '</div>';
+      return renderJuriAccountRow(row, index, jenjangList);
     }).join('');
   }
 
@@ -261,6 +295,7 @@
         jenjang: jenjang,
         namaTim: panel.querySelector('#participant-team').value.trim(),
         namaSekolah: panel.querySelector('#participant-school').value.trim(),
+        regu: panel.querySelector('#participant-regu').value.trim(),
         namaPelatih: panel.querySelector('#participant-coach').value.trim(),
         waPelatih: panel.querySelector('#participant-phone').value.trim(),
         status: editIndex === '' ? 'Terdaftar' : rows[Number(editIndex)].status
@@ -289,6 +324,7 @@
         panel.querySelector('#participant-edit-index').value = String(index);
         panel.querySelector('#participant-no').value = item.noTampil;
         panel.querySelector('#participant-school').value = item.namaSekolah;
+        panel.querySelector('#participant-regu').value = item.regu || '';
         panel.querySelector('#participant-team').value = item.namaTim;
         panel.querySelector('#participant-coach').value = item.namaPelatih;
         panel.querySelector('#participant-phone').value = item.waPelatih;
@@ -405,7 +441,8 @@
           team: findColumn(['namatim', 'namapasukan', 'tim']),
           coach: findColumn(['namapelatih', 'pelatih']),
           phone: findColumn(['nowapelatih', 'wapelatih', 'nomorwapelatih', 'whatsapp']),
-          status: findColumn(['status'])
+          status: findColumn(['status']),
+          regu: findColumn(['regu', 'namaregu', 'koderegu'])
         };
         if (cols.school < 0) throw new Error('Header Nama Sekolah tidak ditemukan.');
         const imported = [];
@@ -415,13 +452,20 @@
           const cell = function (index) { return index < 0 ? '' : String(row[index] == null ? '' : row[index]).trim(); };
           const rowJenjang = cell(cols.jenjang) || jenjang;
           if (rowJenjang !== jenjang) throw new Error('Baris ' + (i + 1) + ' memiliki jenjang selain ' + jenjang + '.');
-          const school = cell(cols.school);
+          let school = cell(cols.school);
+          let regu = cell(cols.regu);
           const team = cell(cols.team);
           if (!school) throw new Error('Nama Sekolah kosong pada baris ' + (i + 1) + '.');
+          const suffix = /\s*\(([A-Z])\)\s*$/i.exec(school);
+          if (suffix) {
+            if (!regu) regu = suffix[1].toUpperCase();
+            school = school.slice(0, suffix.index).trim();
+          }
           imported.push({
             noTampil: cell(cols.no),
             jenjang: jenjang,
             namaSekolah: school,
+            regu: regu,
             namaTim: team,
             namaPelatih: cell(cols.coach),
             waPelatih: cell(cols.phone),
@@ -452,7 +496,9 @@
     const participants = jenjang ? getDraft(ctx, jenjang) : [];
     const hasEvent = Boolean(ctx.kodeEvent);
 
-    panel.innerHTML = '<div class="stack">' +
+    panel.innerHTML = '<div class="section-head dashboard-section-head"><div class="section-head-copy">' +
+      '<span class="eyebrow">PESERTA &amp; PETUGAS</span><h2 class="display">PESERTA &amp; PETUGAS</h2></div></div>' +
+      '<div class="stack">' +
       '<section class="card">' +
         '<div class="card-title"><h2>Peserta ' + (jenjang ? '— ' + esc(jenjang) : '') +
           '</h2><span class="badge badge-steel">' + participants.length + ' peserta</span></div>' +
@@ -468,6 +514,7 @@
           '<input type="hidden" id="participant-edit-index" value="">' +
           '<label class="field"><span>No. Tampil</span><input class="input" id="participant-no" maxlength="30"></label>' +
           '<label class="field"><span>Nama Sekolah</span><input class="input" id="participant-school" required></label>' +
+          '<label class="field"><span>Regu (A/B/C...)</span><input class="input" id="participant-regu" maxlength="10"></label>' +
           '<label class="field"><span>Nama Tim</span><input class="input" id="participant-team"></label>' +
           '<label class="field"><span>Nama Pelatih</span><input class="input" id="participant-coach"></label>' +
           '<label class="field"><span>No. WA Pelatih</span><input class="input" id="participant-phone" inputmode="tel"></label>' +
@@ -475,25 +522,26 @@
           '<button class="btn btn-outline" type="button" id="participant-cancel" hidden>Batal Ubah</button>' +
         '</form>' +
         '<div class="table-wrap participant-table-wrap"><table class="tbl participant-table">' +
-          '<thead><tr><th class="sticky-left">No. Tampil</th><th class="sticky-school">Nama Sekolah</th>' +
+          '<thead><tr><th class="sticky-left">No. Tampil</th><th class="sticky-school">Nama Tampil</th><th>Regu</th>' +
             '<th>Nama Tim</th><th>Nama Pelatih</th><th>No. WA Pelatih</th><th>Status</th><th>Aksi</th></tr></thead>' +
           '<tbody id="participant-tbody">' + renderParticipantRows(participants) + '</tbody>' +
         '</table></div>' +
         '<p class="hint participant-dirty" ' + (dirty[key] ? '' : 'hidden') + '>Ada perubahan peserta yang belum disimpan.</p>' +
         '</section>' :
         '<p class="hint">Pilih event dan jenjang aktif terlebih dahulu untuk mengelola peserta.</p></section>') +
-      (isSuperAdmin && hasEvent ? '<section class="card">' +
+      (isSuperAdmin ? '<section class="card">' +
         '<div class="card-title"><h2>Akun Penyelenggara (xxx)</h2></div>' +
-        '<p class="hint">Hanya Super Admin yang dapat mengelola akun Penyelenggara. PIN yang dikosongkan tidak diubah.</p>' +
-        '<form id="organizer-form"><div id="organizer-account-list">' + renderOrganizerRows(ctx) + '</div>' +
+        '<p class="hint">Akun global dapat memiliki banyak event. PIN yang dikosongkan tidak diubah; akun pemilik event aktif tidak dapat dinonaktifkan atau dihapus.</p>' +
+        '<form id="organizer-form"><div id="organizer-account-list"><p class="hint">Memuat akun Penyelenggara…</p></div>' +
           '<div class="card-actions"><button type="button" class="btn btn-outline" id="organizer-add">Tambah Penyelenggara</button>' +
           '<button type="submit" class="btn btn-navy" id="organizer-save">Simpan Akun Penyelenggara</button></div>' +
         '</form></section>' : '') +
       (hasEvent ? '<section class="card">' +
-        '<div class="card-title"><h2>Akun Juri (JJJ)</h2><button type="button" class="btn btn-sm btn-outline" id="juri-add">Tambah Juri</button></div>' +
-        '<p class="hint">PIN baru wajib 4–6 digit. Kosongkan PIN akun lama agar tetap memakai PIN yang tersimpan di server.</p>' +
+        '<div class="card-title"><h2>Akun Juri &amp; Stopwatch</h2><button type="button" class="btn btn-sm btn-outline" id="juri-add">Tambah Akun</button></div>' +
+        '<p class="hint">Akun Juri dan Stopwatch per event. PIN baru 4–6 digit; kosongkan PIN akun lama agar tetap memakai PIN tersimpan.</p>' +
+        '<div class="jury-formation"><h3>Formasi Juri</h3>' + juryFormationSummary(ctx) + '</div>' +
         '<div id="juri-account-list">' + renderJuriRows(ctx, jenjangList) + '</div>' +
-        '<div class="card-actions"><button type="button" class="btn btn-navy" id="juri-save">Simpan Akun Juri</button></div>' +
+        '<div class="card-actions"><button type="button" class="btn btn-navy" id="juri-save">Simpan Akun</button></div>' +
       '</section>' : '') +
     '</div>';
   }
@@ -502,15 +550,27 @@
     const form = panel.querySelector('#organizer-form');
     if (!form) return;
     const list = panel.querySelector('#organizer-account-list');
+    const refresh = async function () {
+      const result = await request('listOrganizerAccounts', {});
+      if (!result || !result.ok || !result.data || !Array.isArray(result.data.accounts)) {
+        list.innerHTML = '<p class="hint">Akun Penyelenggara gagal dimuat: ' +
+          esc((result && result.error) || 'respons server tidak valid.') + '</p>';
+        return false;
+      }
+      list.innerHTML = renderOrganizerRows(result.data.accounts);
+      return true;
+    };
+    refresh();
     const addRow = function () {
       const row = document.createElement('div');
       row.className = 'account-row organizer-account-row';
-      row.setAttribute('data-primary', '0');
       row.setAttribute('data-old-username', '');
-      row.innerHTML = '<span class="badge badge-amber">Penyelenggara Tambahan</span>' +
+      row.setAttribute('data-event-count', '0');
+      row.innerHTML = '<span class="badge badge-steel">Akun baru</span>' +
         '<label class="field"><span>Username</span><input class="input organizer-username" required></label>' +
         '<label class="field"><span>Nama</span><input class="input organizer-name" required></label>' +
         '<label class="field"><span>PIN 4–6 digit</span><input class="input organizer-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" autocomplete="new-password"></label>' +
+        '<label class="field"><span>Status</span><select class="input organizer-status"><option value="Aktif" selected>Aktif</option><option value="Nonaktif">Nonaktif</option></select></label>' +
         '<button type="button" class="btn btn-sm btn-outline" data-organizer-remove>Hapus</button>';
       list.appendChild(row);
     };
@@ -524,19 +584,14 @@
       event.preventDefault();
       const accounts = Array.from(list.querySelectorAll('.organizer-account-row')).map(function (row) {
         return {
-          primary: row.getAttribute('data-primary') === '1',
           oldUsername: row.getAttribute('data-old-username') || '',
           username: row.querySelector('.organizer-username').value.trim(),
           nama: row.querySelector('.organizer-name').value.trim(),
-          pin: row.querySelector('.organizer-pin').value.trim()
+          pin: row.querySelector('.organizer-pin').value.trim(),
+          status: row.querySelector('.organizer-status').value
         };
       });
       const usernames = Object.create(null);
-      const primaryCount = accounts.filter(function (account) { return account.primary; }).length;
-      if (primaryCount !== 1) {
-        await alertBox(false, 'Harus tersedia tepat satu akun Penyelenggara utama.');
-        return;
-      }
       for (let i = 0; i < accounts.length; i++) {
         const account = accounts[i];
         if (!account.username || !account.nama) {
@@ -545,7 +600,7 @@
         }
         const key = account.username.toLowerCase();
         if (usernames[key]) {
-          await alertBox(false, 'Username Penyelenggara harus unik dalam event.');
+          await alertBox(false, 'Username Penyelenggara harus unik secara global.');
           return;
         }
         usernames[key] = true;
@@ -558,10 +613,14 @@
       button.disabled = true;
       try {
         const result = await request('saveOrganizerAccounts', {
-          kodeEvent: ctx.kodeEvent,
           accounts: accounts
         });
-        await finishWrite(ctx, result, 'Akun Penyelenggara tersimpan.');
+        if (!result || !result.ok) {
+          await alertBox(false, (result && result.error) || 'Akun Penyelenggara gagal disimpan.');
+        } else {
+          await refresh();
+          await alertBox(true, 'Akun Penyelenggara tersimpan.');
+        }
       } catch (error) {
         await alertBox(false, error.message || 'Akun Penyelenggara gagal disimpan.');
       } finally {
@@ -576,46 +635,23 @@
     const save = panel.querySelector('#juri-save');
     if (!list || !save) return;
 
-    const updateAspectVisibility = function (row) {
-      const select = row.querySelector('.juri-jenjang');
-      if (!select) return;
-      row.querySelectorAll('.juri-aspect').forEach(function (checkbox) {
-        const grade = checkbox.getAttribute('data-jenjang');
-        const label = checkbox.closest('label');
-        const visible = !grade || grade === select.value;
-        label.hidden = !visible;
-        if (!visible) checkbox.checked = false;
-      });
+    const updateTypeFields = function (row) {
+      const isJuri = row.querySelector('.juri-type').value === 'JURI';
+      row.querySelector('.juri-grade-wrap').hidden = !isJuri;
+      row.querySelector('.juri-jenjang').required = isJuri;
+      row.querySelector('.juri-tasks').hidden = !isJuri;
     };
 
-    list.querySelectorAll('.juri-account-row').forEach(updateAspectVisibility);
+    list.querySelectorAll('.juri-account-row').forEach(updateTypeFields);
 
     if (add) {
       add.addEventListener('click', function () {
-        const wrapper = document.createElement('div');
-        wrapper.className = 'juri-account-row';
-        wrapper.setAttribute('data-juri-no', '');
-        wrapper.setAttribute('data-old-username', '');
         const grades = Array.isArray(ctx.activeJenjangList) ? ctx.activeJenjangList : [];
-        const aspects = rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
-          return String(row[0] || '').trim();
-        }).map(function (row) {
-          return { kode: String(row[0] || '').trim(), nama: String(row[1] || '').trim(), jenjang: String(row[3] || '').trim() };
-        });
-        wrapper.innerHTML = '<div class="account-row-head"><b>Juri Baru</b><button type="button" class="btn btn-sm btn-outline" data-juri-remove>Hapus</button></div>' +
-          '<div class="form-row cols-2">' +
-            '<label class="field"><span>Nama Juri</span><input class="input juri-name" required></label>' +
-            '<label class="field"><span>Username</span><input class="input juri-username" required></label>' +
-            '<label class="field"><span>PIN 4–6 digit</span><input class="input juri-pin" type="password" inputmode="numeric" maxlength="6" pattern="[0-9]{4,6}" required></label>' +
-            '<label class="field"><span>Jenjang Tugas</span><select class="input juri-jenjang" required>' +
-              grades.map(function (grade) { return '<option value="' + esc(grade) + '">' + esc(grade) + '</option>'; }).join('') +
-            '</select></label>' +
-            '<label class="field"><span>Status</span><select class="input juri-status"><option value="Aktif">Aktif</option><option value="Nonaktif">Nonaktif</option></select></label>' +
-          '</div><fieldset class="field juri-aspects"><legend>Penugasan Aspek</legend>' +
-            renderAspectChecks(aspects, [], list.querySelectorAll('.juri-account-row').length) +
-          '</fieldset>';
-        list.appendChild(wrapper);
-        updateAspectVisibility(wrapper);
+        const row = ['', '', '', '', grades[0] || '', '', 'Aktif', '', 'JURI'];
+        list.insertAdjacentHTML('beforeend', renderJuriAccountRow(
+          row, list.querySelectorAll('.juri-account-row').length, grades
+        ));
+        updateTypeFields(list.lastElementChild);
       });
     }
 
@@ -625,56 +661,49 @@
     });
 
     list.addEventListener('change', function (event) {
-      const select = event.target.closest ? event.target.closest('.juri-jenjang') : null;
+      const select = event.target.closest ? event.target.closest('.juri-type') : null;
       if (!select) return;
-      updateAspectVisibility(select.closest('.juri-account-row'));
+      updateTypeFields(select.closest('.juri-account-row'));
     });
 
     save.addEventListener('click', async function () {
       const rows = Array.from(list.querySelectorAll('.juri-account-row'));
       const accounts = rows.map(function (row) {
+        const type = row.querySelector('.juri-type').value;
         return {
           noJuri: row.getAttribute('data-juri-no') || '',
           oldUsername: row.getAttribute('data-old-username') || '',
+          jenisAkun: type,
           nama: row.querySelector('.juri-name').value.trim(),
           username: row.querySelector('.juri-username').value.trim(),
           pin: row.querySelector('.juri-pin').value.trim(),
-          jenjang: row.querySelector('.juri-jenjang').value,
-          aspek: Array.from(row.querySelectorAll('.juri-aspect:checked')).map(function (input) { return input.value; }),
+          jenjang: type === 'JURI' ? row.querySelector('.juri-jenjang').value : '',
+          tugas: type === 'JURI'
+            ? Array.from(row.querySelectorAll('.juri-task:checked')).map(function (input) { return input.value; })
+            : [],
           status: row.querySelector('.juri-status').value
         };
       });
       const seen = Object.create(null);
-      const overview = (ctx.state && ctx.state.overview) || {};
-      const orgNames = [overview.Penyelenggara_Username];
-      try {
-        JSON.parse(overview.Akun_Penyelenggara_JSON || '[]').forEach(function (account) {
-          orgNames.push(account.username);
-        });
-      } catch (error) {
-        await alertBox(false, 'Daftar akun Penyelenggara di Overview tidak valid.');
-        return;
-      }
-      const organizerSet = Object.create(null);
-      orgNames.forEach(function (name) { if (name) organizerSet[String(name).toLowerCase()] = true; });
       for (let i = 0; i < accounts.length; i++) {
         const account = accounts[i];
-        if (!account.nama || !account.username || !account.jenjang) {
-          await alertBox(false, 'Nama, username, dan jenjang tugas Juri wajib diisi.');
+        if (!account.nama || !account.username ||
+            (account.jenisAkun === 'JURI' && !account.jenjang)) {
+          await alertBox(false, 'Nama dan username wajib diisi; Juri juga harus memiliki jenjang tugas.');
           return;
         }
         const username = account.username.toLowerCase();
-        if (seen[username] || organizerSet[username]) {
-          await alertBox(false, 'Username Juri harus unik dalam event.');
+        if (seen[username]) {
+          await alertBox(false, 'Username akun harus unik dalam event.');
           return;
         }
         seen[username] = true;
         if ((account.pin || !account.oldUsername) && !/^\d{4,6}$/.test(account.pin)) {
-          await alertBox(false, 'PIN Juri baru atau PIN pengganti harus 4–6 digit.');
+          await alertBox(false, 'PIN akun baru atau PIN pengganti harus 4–6 digit.');
           return;
         }
-        if (!account.aspek.length) {
-          await alertBox(false, 'Pilih minimal satu aspek untuk Juri ' + account.nama + '.');
+        if (account.jenisAkun === 'JURI' && !account.tugas.length) {
+          await alertBox(false, 'Pilih minimal satu tugas untuk Juri ' + account.nama + '.');
           return;
         }
       }
@@ -684,7 +713,7 @@
           kodeEvent: ctx.kodeEvent,
           accounts: accounts
         });
-        await finishWrite(ctx, result, 'Akun dan penugasan Juri tersimpan.');
+        await finishWrite(ctx, result, 'Akun Juri dan Stopwatch tersimpan.');
       } catch (error) {
         await alertBox(false, error.message || 'Akun Juri gagal disimpan.');
       } finally {

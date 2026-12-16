@@ -89,13 +89,14 @@ Semua pembatasan peran dan cakupan event ditegakkan di GAS, bukan hanya dengan m
 - **Belum dikunci tanpa persetujuan:** agregasi nilai antar-Juri (jumlah atau rata-rata) serta perlakuan DQ. Jangan mengubah asumsi perhitungan ini sebagai keputusan SPEC tanpa persetujuan.
 - Sediakan sepuluh kasus uji mesin hitung: total per Juri/aspek; pemetaan aspek dan sub-materi; tanpa potongan; Penalti Peringkat; Penalti Umum; seri dua tim yang terpecahkan; seri dua tim yang tetap seri; seri tiga tim berjenjang; DQ; dan keluaran tanpa angka bantu Tie-Breaker.
 
-### Layar Juri (mode dashboard)
+### Layar Juri (`juri.html`)
 
 - Pilih hanya peserta pada jenjang dan aspek tugas. Sediakan nomor tampil/status serta tombol pindah aspek bila ada lebih dari satu tugas.
 - Kartu skor per butir menampilkan nomor/nama, kriteria opsional, kontrol sentuh minimal 48×48 px, dan keadaan terpilih yang kontras. MANUAL menggunakan angka dengan pemisah ribuan.
 - Setiap perubahan menyimpan draf ke IndexedDB. Pulihkan draf setelah muat ulang.
-- Bar bawah menampilkan total sementara, mini-map butir, filter butir kosong, dan **Simpan & Kirim**.
+- Form tugas mengikuti `tugas` akun Juri. Bar bawah menampilkan total sementara, mini-map butir, filter butir kosong, dan **Simpan & Kirim**.
 - Pengiriman hanya valid jika semua butir terisi; simpan lokal terlebih dahulu, antrekan transaksi idempoten, kunci tim untuk slot Juri tersebut, lalu pindah ke nomor berikutnya.
+- **Asumsi UI:** pemilik kiriman dapat memilih **Ubah Nilai** hanya sebelum tim divalidasi final; setiap revisi dicatat lama→baru pada `Audit_Log`.
 - Penulisan server hanya ke kolom/slot Juri yang berwenang dan memakai lock. Pembukaan kunci hanya Super Admin melalui Tab 4.
 - Mendukung operasi luring sekurangnya 30 menit dengan pemulihan setelah muat ulang, tanpa kiriman duplikat dan dengan urutan benar.
 - Navigasi keyboard pada Tab 4 mendukung Panah, Enter, dan Tab; target sentuh minimal 48×48 px.
@@ -149,10 +150,16 @@ Jangan membuat file aplikasi di luar daftar ini tanpa permintaan eksplisit.
 ├── .clinerules
 ├── CHECKLIST-RILIS.md
 ├── index.html
+├── event.html
 ├── dashboard.html
 ├── livescore.html
+├── juri.html
+├── stopwatch.html
 ├── manifest.json
 ├── sw.js
+├── data/
+│   ├── preset-paskaraksa.json
+│   └── golden-paskaraksa.json
 ├── css/
 │   └── style.css
 ├── js/
@@ -160,6 +167,7 @@ Jangan membuat file aplikasi di luar daftar ini tanpa permintaan eksplisit.
 │   ├── db-sync.js
 │   ├── api.js
 │   ├── landing.js
+│   ├── event.js
 │   ├── auth.js
 │   ├── tab-overview.js
 │   ├── tab-peserta.js
@@ -167,9 +175,136 @@ Jangan membuat file aplikasi di luar daftar ini tanpa permintaan eksplisit.
 │   ├── omr-scanner.js
 │   ├── tab-rekap-nilai.js
 │   ├── tab-rekap-juara.js
-│   └── livescore.js
+│   ├── livescore.js
+│   ├── stopwatch.js
+│   └── wilayah.js
 └── gas/
     └── Code.gs
 ```
 
 `config.js` hanya menyimpan URL Web App GAS dan konfigurasi frontend non-rahasia; ID Drive/Sheets dan rahasia berada di Script Properties. Timer adalah bagian Tab 4, bukan halaman atau file terpisah. `AUDIT.md` bukan artefak SPEC; gunakan checklist rilis yang diminta.
+
+## REVISI 1
+
+Bagian REVISI 1 menggantikan ketentuan SPEC lama yang bertentangan dengannya. Detail teknis perubahan model akun belum boleh diimplementasikan sampai ada konfirmasi dan tugas terpisah.
+
+### R1. AKUN
+
+- Super Admin: akses penuh ke semua event dan semua akun.
+- Penyelenggara (akun admin): satu akun dapat memiliki BANYAK event. Hanya melihat dan mengelola event yang DIA buat/miliknya. Akun melekat ke penyelenggara, bukan ke satu lomba.
+- Juri (JJJ): tetap per event (login memakai Kode Event).
+- (Detail teknis perubahan model akun dikerjakan di tugas terpisah setelah konfirmasi; jangan diimplementasikan sekarang.)
+
+### R2. OVERVIEW LOMBA (Tab 1) — urutan form
+
+1) Pilih TINGKATAN EVENT terlebih dahulu (wajib, sebelum field lain aktif): Nasional | Provinsi (lalu pilih provinsi) | Kabupaten (lalu pilih kabupaten/kota).
+2) Pamflet (unggah, format POTRET).
+3) Nama Event (teks bebas), Penyelenggara (teks bebas), Instansi (teks bebas), Tanggal Pelaksanaan (pilih tanggal).
+4) Tingkatan Peserta: checkbox, merujuk pada Divisi Jenjang yang sudah ada (SD/MI, SMP/MTs, SMA/SMK/MA, Purna/Umum).
+5) Section LOKASI: Venue (teks bebas, SELALU ada di semua tingkat event), Provinsi, Kab/Kota, Lokasi, Tanggal Mulai -> Tanggal Selesai.
+
+Isi halaman event yang sebelumnya dipakai di menu event/arsip dipindahkan ke tab Overview Lomba.
+
+### R3. UI
+
+- Gaya tampilan mengacu pada pola desain simpaskor.id (navigasi pil, judul besar bergradasi, carousel kartu poster potret, kartu membulat, bayangan lembut, tombol pil). TIDAK menyalin logo, teks, gambar, atau merek. Placeholder Ticketing, Voting, dan Paket hanya diperbolehkan sebagaimana dibatasi oleh R5.
+- Warna TETAP palet resmi SPEC bagian 4 (Navy, Deep Navy, Steel Blue, Teal, Ice/Pale/Sky Blue, Beige, status Emerald/Amber/Coral). Tidak boleh memakai merah/oranye/ungu sebagai warna merek.
+- Tanpa library UI baru, tanpa font eksternal (pakai font sistem), ikon berupa SVG inline.
+- Tetap berlaku: 1 bar atas tunggal tanpa sidebar di dashboard, 5 tab, layar juri berkontras tinggi mode terang, Live Score tema Deep Navy, offline-first, cetak F4/A4.
+
+### R4. File baru yang diizinkan oleh revisi ini
+
+`js/wilayah.js` (data provinsi dan kabupaten/kota statis).
+
+### R5. COVER DAN HALAMAN EVENT PUBLIK
+
+R5 menggantikan ketentuan yang bertentangan pada SPEC bagian 5 poin 1 dan larangan Ticketing, Voting, serta Paket di R3.
+
+- `index.html` adalah cover/halaman pertama aplikasi. Isinya hanya Hero, Event, E-Ticketing, E-Voting, dan Pilih Paket. Tidak memuat tabel klasemen, daftar peserta, identitas event terpilih, filter jenjang, atau linimasa.
+- Klasemen, peserta, identitas event, filter jenjang, dan linimasa berada di halaman event publik `event.html`. Gunakan action publik yang sudah ada; jangan menambah action yang membuka data rahasia.
+- Navigasi cover memakai lima item: Hero, Event, Ticketing, Voting, Paket. Item aktif mengikuti posisi gulir. Kartu event membuka `event.html?event=KODE`; URL cover dengan `?event=KODE` juga diarahkan ke halaman tersebut.
+- E-Ticketing dan E-Voting hanya panel “Segera Hadir”. Paket Rekap Nilai, Live Score, dan Lengkap menjelaskan kemampuan yang sudah ada; harga “Hubungi Admin”. Tombol paket memakai `RekapConfig.KONTAK_ADMIN_WA`; bila kosong, beri pesan “Kontak admin belum diatur” tanpa membuka tautan.
+- Pertahankan satu form modal login dan alurnya. Cover tetap dapat dibuka luring setelah kunjungan pertama melalui precache Service Worker; jangan meng-cache permintaan GAS.
+- File baru yang diizinkan: `event.html`, `js/event.js`.
+
+## REVISI 2
+
+Bagian REVISI 2 menggantikan ketentuan SPEC lama yang bertentangan dengannya.
+
+### R6. PERAN PER EVENT
+
+- Super Admin: global. Admin Event (Penyelenggara): mengelola eventnya.
+- Juri: akun PRIBADI per orang, dibuat Admin Event. Tiap juri punya daftar TUGAS (boleh lebih dari satu): PBB_DANTON, VARIASI_FORMASI, KOSTUM, PENGURANGAN, REKAP. Juri hanya melihat dan mengisi form tugasnya sendiri; tidak bisa melihat atau mengubah nilai juri lain.
+- Tugas REKAP: dapat melihat SELURUH nilai (hanya baca) untuk rekap. Tugas PENGURANGAN: menginput pelanggaran dan penalti.
+- Juri Stopwatch: peran terpisah per event; hanya mencatat waktu tampil tiap regu.
+- Ganjil/Genap hanyalah label/filter nomor urut, BUKAN pemisah database.
+
+### R7. LAYAR (file)
+
+`dashboard.html` (Super Admin + Admin Event), `juri.html` (Juri semua tugas), `stopwatch.html` (Juri Stopwatch).
+
+Setiap layar dirancang untuk 3 lebar:
+
+- kurang dari 640px;
+- 640–1024px;
+- lebih dari 1024px.
+
+Di HP: bar atas hanya judul + status sinkron + satu tombol menu; tab jadi strip geser; tabel jadi kartu; grid juri jadi satu kartu per kriteria; area sentuh minimal 48px; footer menempel tidak boleh menutupi isi.
+
+### R8. MODEL PENILAIAN
+
+- Aspek -> butir.
+- Tiap aspek: jumlah juri, pagu per juri, kejuaraan yang memakainya (PERINGKAT/UMUM).
+- Tiap butir: nama, nilai maksimum, DAFTAR PILIHAN NILAI eksplisit, plus pilihan 0.
+- Pilihan dikelompokkan dalam grup berwarna berlabel.
+- Agregasi antar juri = JUMLAH.
+- Peserta mendapat kolom Regu (A/B/C...).
+- Nama tampil = Nama Sekolah + " (" + Regu + ")" bila ada.
+
+### R9. WAKTU & PENALTI
+
+Dapat diatur per event.
+
+- Waktu:
+  - batas maksimum;
+  - denda kelebihan (poin, per DETIK atau per MENIT, pembulatan);
+  - batas minimum opsional;
+  - aturan bila di bawah minimum (pemotongan tetap / per satuan / batas nilai).
+- Penalti:
+  - dua daftar, PERINGKAT dan UMUM;
+  - tiap penalti: nama, poin, satuan (KEJADIAN/ORANG/MENIT/DETIK), atau diskualifikasi;
+  - total = jumlah x poin;
+  - denda waktu dihitung OTOMATIS dari stopwatch.
+
+### R10. KEJUARAAN
+
+- Peringkat;
+- Umum;
+- Best <aspek>;
+- Favorit (input manual);
+- masing-masing dengan rantai tie-break yang dapat diatur;
+- seri akhir mengikuti pengaturan event.
+
+### R11. TEMPLATE PENILAIAN
+
+- Template penilaian dapat diimpor dari JSON preset dan disalin antar event.
+
+## REVISI 3 — KEPUTUSAN PERHITUNGAN JUARA
+
+Bagian ini menyelesaikan butir R8 dan R10 yang sebelumnya belum dikunci.
+
+- Agregasi antar-Juri selalu JUMLAH; tidak menggunakan rata-rata.
+- Total Peringkat = PBB + Danton - Penalti Peringkat.
+- Total Umum = Total Peringkat + Variasi + Formasi + Kostum - Penalti Umum.
+- Tie-Breaker bawaan preset, berurutan:
+  - Peringkat: total, PBB.
+  - Umum: total umum, total peringkat, PBB.
+  - Best PBB: PBB, Danton.
+  - Best Danton: Danton, PBB.
+  - Best Variasi/Formasi/Kostum: aspek tersebut, PBB, Danton.
+  - Favorit: nilai manual.
+- Tie-Breaker dapat diubah pada Sub-Tab 3B. Jika skor dan seluruh Tie-Breaker sama, aturan event mengatur hasil seri; default nomor tampil lebih kecil menang.
+- Tim DQ dikeluarkan dari urutan peringkat dan tetap ditampilkan bertanda DQ. Keputusan ini dikonfirmasi pengguna pada 15 Desember 2026.
+- Nilai Favorit yang belum diisi dianggap belum berperingkat dan tidak masuk Cue Card sampai angka manual diberikan.
+- Nilai bantu Tie-Breaker hanya untuk perhitungan; jangan tampilkan di tabel, cetakan, atau Live Score.
+- Uji golden melewati baris yang ditandai `anomali`; peringkat yang diharapkan untuk tim valid dinormalisasi setelah baris anomali dikeluarkan.

@@ -6,6 +6,7 @@
   if (!root) return;
 
   const POLL_INTERVAL_MS = 30000;
+  const BRAND_LOGO_PATH = 'img/Salinan%20LOGO%20REKAPANDALAN.png';
   const params = new URLSearchParams(global.location.search);
   const eventCode = String(params.get('event') || params.get('kodeEvent') || '').trim();
   const grade = String(params.get('jenjang') || '').trim();
@@ -98,7 +99,9 @@
 
   function render(view, status) {
     const state = status || {};
-    const logo = imageUrl(view.logoUrl);
+    const organizerLogo = imageUrl(view.logoUrl);
+    const logo = organizerLogo || BRAND_LOGO_PATH;
+    let usingBrandFallback = !organizerLogo;
     const cards = view.rows.map(function (row) {
       const rankClass = row.rank >= 1 && row.rank <= 3 ? ' is-champion-' + row.rank : '';
       const isDq = row.team.dq || String(row.team.status || '').toUpperCase() === 'DQ';
@@ -128,7 +131,8 @@
     const stateLabel = state.error ? 'Koneksi terganggu' : state.refreshing ? 'Memperbarui…' : 'Langsung';
 
     root.innerHTML = '<header class="ls-heading"><div class="ls-brand"><div class="ls-brand-logo">' +
-      '<span>RA</span>' + (logo ? '<img data-ls-logo src="' + esc(logo) + '" alt="Logo Penyelenggara">' : '') +
+      '<span>RA</span><img data-ls-logo src="' + esc(logo) + '" alt="' +
+      esc(organizerLogo ? 'Logo Penyelenggara' : 'Logo Rekap Andalan') + '">' +
       '</div><div class="ls-brand-copy"><p class="ls-kicker">REKAP ANDALAN · LIVE SCORE</p>' +
       '<h1>' + esc(view.eventName || eventCode) + '</h1><p>' +
       esc(view.organizer || 'Instansi penyelenggara') + '</p></div></div>' +
@@ -145,7 +149,15 @@
 
     const logoImage = root.querySelector('[data-ls-logo]');
     if (logoImage) {
-      logoImage.addEventListener('error', function () { logoImage.remove(); });
+      logoImage.addEventListener('error', function () {
+        if (!usingBrandFallback) {
+          usingBrandFallback = true;
+          logoImage.src = BRAND_LOGO_PATH;
+          logoImage.alt = 'Logo Rekap Andalan';
+        } else {
+          logoImage.remove();
+        }
+      });
     }
     attachRetry(false);
     updateBoardSizing();

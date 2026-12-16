@@ -1,26 +1,38 @@
 // Service Worker PWA Rekap Andalan: cache app shell untuk akses luring tanpa meng-cache request ke GAS.
 'use strict';
 
-const CACHE_NAME = 'rekap-andalan-shell-v2';
+const CACHE_NAME = 'rekap-andalan-shell-v12';
 const APP_SHELL = [
   './',
   './index.html',
+  './event.html',
   './dashboard.html',
+  './juri.html',
   './livescore.html',
+  './stopwatch.html',
   './manifest.json',
+  './data/preset-paskaraksa.json',
+  './data/golden-paskaraksa.json',
+  './img/Salinan%20LOGO%20REKAPANDALAN.png',
+  './img/icon-192.png',
+  './img/icon-512.png',
+  './img/icon-maskable-512.png',
   './css/style.css',
   './js/config.js',
   './js/api.js',
   './js/db-sync.js',
   './js/auth.js',
   './js/landing.js',
+  './js/event.js',
+  './js/wilayah.js',
   './js/tab-overview.js',
   './js/tab-peserta.js',
   './js/tab-setting.js',
   './js/omr-scanner.js',
   './js/tab-rekap-nilai.js',
   './js/tab-rekap-juara.js',
-  './js/livescore.js'
+  './js/livescore.js',
+  './js/stopwatch.js'
 ];
 
 self.addEventListener('install', function (event) {

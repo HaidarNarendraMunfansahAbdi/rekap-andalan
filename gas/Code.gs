@@ -21,6 +21,8 @@
  *      Super Admin ke Script Properties (SUPERADMIN_USER & SUPERADMIN_PIN_HASH).
  *      (Ganti PIN default dengan PIN rahasia Anda sebelum dipakai produksi.)
  *      Hash SHA-256 lama ditingkatkan ke PBKDF2 setelah akun berhasil login.
+ *    - Setelah memperbarui skrip Model Akun A, jalankan migrasiAkunPenyelenggara()
+ *      sekali untuk memindahkan akun lama dari Overview ke master.
  * 5. Deploy Web App:
  *    - Klik Deploy -> New deployment -> Type: Web app
  *    - Execute as: Me (Saya)
@@ -43,11 +45,13 @@ var LOGIN_FAILURE_WINDOW_SEC = 600;
 var LOGIN_LOCKOUT_SEC = 600;
 var LOGIN_FAILURE_MESSAGE = 'Kode Event, username, atau PIN salah.';
 
-var GET_WHITELIST = ['ping', 'listEvents', 'getDataState', 'getPublicLiveScore'];
+var GET_WHITELIST = ['ping', 'listEvents', 'listMyEvents', 'getDataState', 'getPublicLiveScore'];
 var POST_WHITELIST = [
   'login',
   'logout',
   'listEvents',
+  'listMyEvents',
+  'listOrganizerAccounts',
   'getDataState',
   'createEvent',
   'updateOverview',
@@ -86,8 +90,65 @@ var MASTER_HEADERS = [
   'Instansi_Penyelenggara_Event',
   'Tanggal',
   'Status',
+  'Tingkatan_Event',
+  'Provinsi',
+  'Kabupaten_Kota',
+  'Tanggal_Selesai',
+  'Pamflet_URL',
+  'Pemilik_Username',
   'Spreadsheet_ID_Event',
   'Folder_ID_Event'
+];
+
+var ORGANIZER_HEADERS = ['Username', 'Nama', 'PIN_Hash', 'Status', 'Dibuat'];
+
+var EVENT_SCOPED_ACTIONS = [
+  'getDataState', 'updateOverview', 'uploadFile', 'saveParticipants', 'drawParticipants',
+  'saveJuriAccounts', 'saveScoringForm', 'copyScoringTemplate', 'saveChampionship',
+  'exportResultsWorkbook', 'backupEventDatabase', 'submitJuriScores',
+  'unlockJuriSubmission', 'claimRekapInput', 'releaseRekapInput', 'saveManualScores',
+  'saveTimerLapangan', 'setScoringMethod', 'validateFinalTeam', 'setBlock', 'clearTab',
+  'ensureTeamSheet', 'writeAudit'
+];
+var JURI_TASKS = ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM', 'PENGURANGAN', 'REKAP'];
+var JURI_TASK_ASPECT_ALIASES = {
+  PBB_DANTON: ['PBB_DANTON', 'PBB', 'DANTON'],
+  VARIASI_FORMASI: ['VARIASI_FORMASI', 'VARIASI', 'FORMASI'],
+  KOSTUM: ['KOSTUM']
+};
+var EVENT_ROLE_HEADERS = {
+  Daftar_Juri: ['Tugas', 'Jenis_Akun'],
+  Peserta: ['Regu']
+};
+var EVENT_PARTICIPANT_HEADERS = [
+  'No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Nama_Pelatih',
+  'WA_Pelatih', 'Status', 'Regu'
+];
+var EVENT_JURI_HEADERS = [
+  'No_Juri', 'Nama_Juri', 'Username', 'PIN_Hash', 'Jenjang_Tugas',
+  'Aspek_Tugas', 'Status', 'Tugas', 'Jenis_Akun'
+];
+var SCORING_ASPECT_HEADERS = [
+  'Kode_Aspek', 'Nama_Aspek', 'Bobot_Persen', 'Jenjang', 'Urutan',
+  'Tipe_Input', 'Jumlah_Kolom', 'Auto_Step', 'Jumlah_Juri',
+  'Pagu_Per_Juri', 'Kejuaraan_JSON', 'Grup_Pilihan_JSON'
+];
+var SCORING_RUBRIC_HEADERS = [
+  'Kode_Aba', 'Nama_Aba', 'Kategori', 'Jenjang', 'Kode_Aspek',
+  'Nilai_Maks', 'Urutan', 'Keterangan', 'Pilihan_Nilai_JSON',
+  'Grup_Pilihan_Per_Nilai_JSON'
+];
+var EVENT_PENALTY_HEADERS = [
+  'Kode_Penalti', 'Nama_Pelanggaran', 'Jenis', 'Poin_Pengurang',
+  'Interval_Detik', 'Keterangan', 'Satuan', 'Diskualifikasi',
+  'Otomatis_Dari', 'Ranah_Denda_Waktu', 'Pembulatan',
+  'Batas_Minimum_Detik', 'Aturan_Bawah_Minimum', 'Nilai_Bawah_Minimum'
+];
+var TIMER_LAPANGAN_HEADERS = [
+  'No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai',
+  'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat',
+  'Penalti_Umum', 'Penalti_Manual_JSON',
+  'Batas_Nilai_Peringkat', 'Batas_Nilai_Umum', 'Durasi_Milidetik'
 ];
 
 var TEMPLATE_TABS = [
@@ -99,8 +160,14 @@ var TEMPLATE_TABS = [
       ['Nama_Event', ''],
       ['Penanggungjawab_Event', ''],
       ['Instansi_Penyelenggara_Event', ''],
+      ['Tingkatan_Event', ''],
+      ['Provinsi', ''],
+      ['Kabupaten_Kota', ''],
+      ['Lokasi', ''],
       ['Venue', ''],
       ['Tanggal', ''],
+      ['Tanggal_Mulai', ''],
+      ['Tanggal_Selesai', ''],
       ['Status', 'Persiapan'],
       ['Jenjang_Aktif', 'SMP/MTs,SMA/SMK/MA'],
       ['Jumlah_Juri', 3],
@@ -119,37 +186,37 @@ var TEMPLATE_TABS = [
   },
   {
     name: 'Daftar_Juri',
-    headers: ['No_Juri', 'Nama_Juri', 'Username', 'PIN_Hash', 'Jenjang_Tugas', 'Aspek_Tugas', 'Status'],
+    headers: EVENT_JURI_HEADERS,
     rows: []
   },
   {
     name: 'Peserta',
-    headers: ['No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Nama_Pelatih', 'WA_Pelatih', 'Status'],
+    headers: EVENT_PARTICIPANT_HEADERS,
     rows: []
   },
   {
     name: 'Aspek_Penilaian',
-    headers: ['Kode_Aspek', 'Nama_Aspek', 'Bobot_Persen', 'Jenjang', 'Urutan', 'Tipe_Input', 'Jumlah_Kolom', 'Auto_Step'],
+    headers: SCORING_ASPECT_HEADERS,
     rows: []
   },
   {
     name: 'Rubrik_Aba_Aba',
-    headers: ['Kode_Aba', 'Nama_Aba', 'Kategori', 'Jenjang', 'Kode_Aspek', 'Nilai_Maks', 'Urutan', 'Keterangan'],
+    headers: SCORING_RUBRIC_HEADERS,
     rows: []
   },
   {
     name: 'Waktu_Penalti',
-    headers: ['Kode_Penalti', 'Nama_Pelanggaran', 'Jenis', 'Poin_Pengurang', 'Interval_Detik', 'Keterangan'],
+    headers: EVENT_PENALTY_HEADERS,
     rows: []
   },
   {
     name: 'Kejuaraan',
-    headers: ['Kode_Juara', 'Nama_Kategori', 'Jenjang', 'Basis_Hitung', 'Jumlah_Pemenang', 'Urutan_MC', 'Pemetaan_Nilai_JSON', 'Perlakuan_Penalti', 'Prioritas_Tie_Breaker_JSON'],
+    headers: ['Kode_Juara', 'Nama_Kategori', 'Jenjang', 'Basis_Hitung', 'Jumlah_Pemenang', 'Urutan_MC', 'Pemetaan_Nilai_JSON', 'Perlakuan_Penalti', 'Prioritas_Tie_Breaker_JSON', 'Nilai_Manual_JSON', 'Aturan_Seri_Akhir'],
     rows: []
   },
   {
     name: 'Timer_Lapangan',
-    headers: ['No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai', 'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat', 'Penalti_Umum'],
+    headers: TIMER_LAPANGAN_HEADERS,
     rows: []
   },
   {
@@ -216,11 +283,17 @@ function doPost(e) {
 }
 
 function dispatchAction_(action, payload) {
+  assertRoleActionAccess_(action, payload);
+  assertOrganizerEventAccess_(action, payload);
   switch (action) {
     case 'ping':
       return jsonResponse_(true, { status: 'aktif', waktu: new Date().toISOString() }, null);
     case 'listEvents':
       return handleListEvents_(payload);
+    case 'listMyEvents':
+      return handleListMyEvents_(payload);
+    case 'listOrganizerAccounts':
+      return handleListOrganizerAccounts_(payload);
     case 'login':
       return handleLogin_(payload);
     case 'logout':
@@ -436,22 +509,152 @@ function assertEventScope_(session, kodeEvent) {
   var reqKode = String(kodeEvent || '').trim();
   if (!reqKode) throw new Error('Parameter kodeEvent wajib diisi.');
   if (session.peran === 'SUPERADMIN') return reqKode;
+  if (session.peran === 'PENYELENGGARA') {
+    assertEventOwner_(session, reqKode);
+    return reqKode;
+  }
+  if (session.peran !== 'JURI' && session.peran !== 'STOPWATCH') throw new Error('Akses event ditolak.');
   if (String(session.kodeEvent || '').trim().toUpperCase() !== reqKode.toUpperCase()) {
-    throw new Error('Akses ditolak: akun Anda terkunci pada event ' + session.kodeEvent + '.');
+    throw new Error('Akses ditolak.');
   }
   return reqKode;
 }
 
+function assertEventOwner_(session, kodeEvent) {
+  if (!session || session.peran !== 'PENYELENGGARA') return;
+  var meta = findEventMeta_(kodeEvent);
+  if (!meta || !meta.pemilikUsername ||
+      meta.pemilikUsername.toLowerCase() !== String(session.username || '').trim().toLowerCase()) {
+    throw new Error('Akses ditolak: event ini bukan milik akun Anda.');
+  }
+}
+
+function assertOrganizerEventAccess_(action, payload) {
+  if (EVENT_SCOPED_ACTIONS.indexOf(action) === -1) return;
+  var session = requireAuth_(payload);
+  if (session.peran !== 'PENYELENGGARA') return;
+  var eventCodes = action === 'copyScoringTemplate'
+    ? [payload.sourceKodeEvent, payload.targetKodeEvent]
+    : [payload.kodeEvent || payload.eventCode];
+  if (eventCodes.some(function (code) { return !String(code || '').trim(); })) {
+    throw new Error('Parameter kodeEvent wajib diisi.');
+  }
+  eventCodes.forEach(function (code) {
+    assertEventOwner_(session, code);
+  });
+}
+
+function assertRoleActionAccess_(action, payload) {
+  if (['login', 'logout', 'ping', 'listEvents', 'listMyEvents', 'listOrganizerAccounts',
+      'getPublicLiveScore'].indexOf(action) !== -1) return;
+  var token = String((payload && payload.token) || '').trim();
+  if (!token) return;
+  var session = requireAuth_(payload);
+  if (session.peran === 'SUPERADMIN' || session.peran === 'PENYELENGGARA') return;
+  var tasks = parseJuriTasks_(session.tugas);
+  if (session.peran === 'JURI') {
+    var allowed = action === 'getDataState' ||
+      (action === 'submitJuriScores' && tasks.some(function (task) {
+        return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+      })) ||
+      ((action === 'claimRekapInput' || action === 'releaseRekapInput') &&
+        tasks.some(function (task) {
+          return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+        })) ||
+      (action === 'saveTimerLapangan' && tasks.indexOf('PENGURANGAN') !== -1);
+    if (!allowed) throw new Error('Akses ditolak.');
+    return;
+  }
+  if (session.peran === 'STOPWATCH' &&
+      (action === 'getDataState' || action === 'saveTimerLapangan')) return;
+  throw new Error('Akses ditolak.');
+}
+
 /* ==================== HELPER SPREADSHEET & EVENT ==================== */
 
-function openMasterSheet_() {
+function openMasterSpreadsheet_() {
   var cfg = getScriptConfig_();
   if (!cfg.MASTER_INDEX_ID) {
     throw new Error('MASTER_INDEX_ID belum dikonfigurasi pada Script Properties.');
   }
-  var ss = SpreadsheetApp.openById(cfg.MASTER_INDEX_ID);
+  return SpreadsheetApp.openById(cfg.MASTER_INDEX_ID);
+}
+
+function openMasterSheet_() {
+  var ss = openMasterSpreadsheet_();
   var sheet = ss.getSheetByName('MASTER_INDEX_EVENT') || ss.getSheets()[0];
+  ensureMasterHeaders_(sheet);
   return sheet;
+}
+
+function ensureOrganizerAccountSheet_(masterSs) {
+  var sheet = masterSs.getSheetByName('Akun_Penyelenggara');
+  if (!sheet) {
+    sheet = masterSs.insertSheet('Akun_Penyelenggara');
+    sheet.getRange(1, 1, 1, ORGANIZER_HEADERS.length).setValues([ORGANIZER_HEADERS]);
+    sheet.setFrozenRows(1);
+    return sheet;
+  }
+
+  var width = sheet.getLastColumn();
+  var headers = width
+    ? sheet.getRange(1, 1, 1, width).getValues()[0].map(function (value) {
+      return String(value == null ? '' : value).trim();
+    })
+    : [];
+  var known = Object.create(null);
+  headers.forEach(function (value) {
+    var key = masterHeaderKey_(value);
+    if (key) known[key] = true;
+  });
+  var missing = ORGANIZER_HEADERS.filter(function (name) {
+    return !known[masterHeaderKey_(name)];
+  });
+  if (missing.length) {
+    sheet.getRange(1, width + 1, 1, missing.length).setValues([missing]);
+  }
+  if (sheet.getFrozenRows && sheet.getFrozenRows() < 1) sheet.setFrozenRows(1);
+  return sheet;
+}
+
+function organizerHeaderMap_(sheet) {
+  var width = sheet.getLastColumn();
+  var headers = width
+    ? sheet.getRange(1, 1, 1, width).getValues()[0].map(function (value) {
+      return String(value == null ? '' : value).trim();
+    })
+    : [];
+  var columns = Object.create(null);
+  headers.forEach(function (name, index) {
+    var key = masterHeaderKey_(name);
+    if (key && !Object.prototype.hasOwnProperty.call(columns, key)) columns[key] = index;
+  });
+  var missing = ORGANIZER_HEADERS.filter(function (name) {
+    return !Object.prototype.hasOwnProperty.call(columns, masterHeaderKey_(name));
+  });
+  if (missing.length) throw new Error('Header Akun_Penyelenggara tidak lengkap: ' + missing.join(', '));
+  return { columns: columns, width: headers.length };
+}
+
+function findOrganizerAccount_(username) {
+  var target = String(username || '').trim().toLowerCase();
+  if (!target) return null;
+  var sheet = ensureOrganizerAccountSheet_(openMasterSpreadsheet_());
+  var header = organizerHeaderMap_(sheet);
+  var rows = sheet.getDataRange().getValues();
+  for (var i = 1; i < rows.length; i++) {
+    var row = rows[i];
+    if (String(row[header.columns.username] || '').trim().toLowerCase() !== target) continue;
+    return {
+      rowIndex: i + 1,
+      username: String(row[header.columns.username] || '').trim(),
+      nama: String(row[header.columns.nama] || '').trim(),
+      pinHash: String(row[header.columns.pin_hash] || '').trim(),
+      status: String(row[header.columns.status] || 'Aktif').trim(),
+      dibuat: row[header.columns.dibuat] || ''
+    };
+  }
+  return null;
 }
 
 function masterHeaderKey_(value) {
@@ -532,6 +735,7 @@ function findEventMeta_(kodeEvent) {
         instansi: String(masterRowValue_(row, header.columns, 'Instansi_Penyelenggara_Event') || '').trim(),
         tanggal: tanggal instanceof Date ? Utilities.formatDate(tanggal, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(tanggal || ''),
         status: String(masterRowValue_(row, header.columns, 'Status') || '').trim(),
+        pemilikUsername: String(masterRowValue_(row, header.columns, 'Pemilik_Username') || '').trim(),
         spreadsheetId: String(masterRowValue_(row, header.columns, 'Spreadsheet_ID_Event') || '').trim(),
         folderId: String(masterRowValue_(row, header.columns, 'Folder_ID_Event') || '').trim()
       };
@@ -563,6 +767,74 @@ function readTabRaw_(sheet) {
   };
 }
 
+function eventHeaderMap_(sheet) {
+  var tab = readTabRaw_(sheet);
+  var columns = Object.create(null);
+  tab.headers.forEach(function (value, index) {
+    var key = String(value == null ? '' : value).trim().toLowerCase();
+    if (key && !Object.prototype.hasOwnProperty.call(columns, key)) columns[key] = index;
+  });
+  return { headers: tab.headers, columns: columns };
+}
+
+function ensureEventRoleColumns_(ss) {
+  Object.keys(EVENT_ROLE_HEADERS).forEach(function (sheetName) {
+    var sheet = ss.getSheetByName(sheetName);
+    if (!sheet) return;
+    var map = eventHeaderMap_(sheet);
+    var missing = EVENT_ROLE_HEADERS[sheetName].filter(function (name) {
+      return !Object.prototype.hasOwnProperty.call(map.columns, name.toLowerCase());
+    });
+    if (missing.length) {
+      sheet.getRange(1, map.headers.length + 1, 1, missing.length).setValues([missing]);
+    }
+  });
+}
+
+function eventColumn_(headerMap, name) {
+  var index = headerMap.columns[String(name || '').trim().toLowerCase()];
+  return index === undefined ? -1 : index;
+}
+
+function parseJuriTasks_(value) {
+  var values = parseAspekTugas_(value);
+  var seen = Object.create(null);
+  return values.map(function (task) { return String(task || '').trim().toUpperCase(); })
+    .filter(function (task) {
+      if (JURI_TASKS.indexOf(task) === -1 || seen[task]) return false;
+      seen[task] = true;
+      return true;
+    });
+}
+
+function juriTaskMatchesAspect_(task, aspectValue) {
+  var aspectKey = String(aspectValue || '').trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+  var aliases = JURI_TASK_ASPECT_ALIASES[task] || [task];
+  return aliases.some(function (alias) {
+    return String(alias).toUpperCase().replace(/[^A-Z0-9]/g, '') === aspectKey;
+  });
+}
+
+function juriTaskAspects_(ss, jenjang, tasks, legacyAspects) {
+  var allowed = Object.create(null);
+  var assigned = Object.create(null);
+  (legacyAspects || []).forEach(function (code) { assigned[String(code || '').trim()] = true; });
+  var aspectRows = readTabRaw_(ss.getSheetByName('Aspek_Penilaian')).rows;
+  aspectRows.forEach(function (row) {
+    var code = String(row[0] || '').trim();
+    var rowName = String(row[1] || '').trim().toUpperCase();
+    var rowJenjang = String(row[3] || '').trim();
+    if (!code || (rowJenjang && rowJenjang !== jenjang)) return;
+    var taskMatch = tasks.filter(function (task) {
+      return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+    }).some(function (task) {
+      return juriTaskMatchesAspect_(task, code) || juriTaskMatchesAspect_(task, rowName);
+    });
+    if (assigned[code] || taskMatch) allowed[code] = true;
+  });
+  return Object.keys(allowed);
+}
+
 function overviewCellValue_(value) {
   if (value instanceof Date) {
     return Utilities.formatDate(value, Session.getScriptTimeZone(), 'yyyy-MM-dd');
@@ -584,7 +856,7 @@ function parseOverviewRaw_(ss) {
 function sanitizeOverview_(overviewMap) {
   var clean = {};
   Object.keys(overviewMap).forEach(function (k) {
-    if (k.toLowerCase().indexOf('pin_hash') !== -1) return;
+    if (/pin|hash|token/i.test(k)) return;
     if (k === 'Akun_Penyelenggara_JSON') {
       try {
         var arr = JSON.parse(overviewMap[k] || '[]');
@@ -644,7 +916,11 @@ function isTeamFinalized_(ss, jenjang, noTampil) {
 }
 
 function getParticipant_(ss, jenjang, noTampil) {
-  var rows = readTabRaw_(ss.getSheetByName('Peserta')).rows;
+  var tab = readTabRaw_(ss.getSheetByName('Peserta'));
+  var reguIdx = tab.headers.map(function (header) {
+    return String(header || '').trim().toLowerCase();
+  }).indexOf('regu');
+  var rows = tab.rows;
   for (var i = 0; i < rows.length; i++) {
     if (String(rows[i][0] || '').trim() === String(noTampil || '').trim() &&
         String(rows[i][1] || '').trim() === String(jenjang || '').trim()) {
@@ -653,7 +929,8 @@ function getParticipant_(ss, jenjang, noTampil) {
         noTampil: String(rows[i][0] || '').trim(),
         jenjang: String(rows[i][1] || '').trim(),
         namaTim: String(rows[i][2] || '').trim(),
-        sekolah: String(rows[i][3] || '').trim()
+        sekolah: String(rows[i][3] || '').trim(),
+        regu: reguIdx < 0 ? '' : String(rows[i][reguIdx] || '').trim()
       };
     }
   }
@@ -793,19 +1070,17 @@ function openEventForLoginAudit_(kodeEvent) {
 
 function recordLoginFailure_(username, kodeEvent, ss) {
   var cacheKey = loginFailureCacheKey_(username, kodeEvent);
-  if (String(kodeEvent || '').trim()) {
-    withScriptLock_(function () {
-      var cache = CacheService.getScriptCache();
-      var current = cache.get(cacheKey);
-      var failures = current === 'LOCKED' ? LOGIN_FAILURE_LIMIT : Number(current) || 0;
-      failures++;
-      cache.put(
-        cacheKey,
-        failures >= LOGIN_FAILURE_LIMIT ? 'LOCKED' : String(failures),
-        failures >= LOGIN_FAILURE_LIMIT ? LOGIN_LOCKOUT_SEC : LOGIN_FAILURE_WINDOW_SEC
-      );
-    });
-  }
+  withScriptLock_(function () {
+    var cache = CacheService.getScriptCache();
+    var current = cache.get(cacheKey);
+    var failures = current === 'LOCKED' ? LOGIN_FAILURE_LIMIT : Number(current) || 0;
+    failures++;
+    cache.put(
+      cacheKey,
+      failures >= LOGIN_FAILURE_LIMIT ? 'LOCKED' : String(failures),
+      failures >= LOGIN_FAILURE_LIMIT ? LOGIN_LOCKOUT_SEC : LOGIN_FAILURE_WINDOW_SEC
+    );
+  });
   auditLoginFailure_(ss, username);
 }
 
@@ -840,7 +1115,6 @@ function handleLogin_(payload) {
     upgradeSuperAdminPinHash_(cfg.SUPERADMIN_PIN_HASH, pin);
     var saSession = {
       peran: 'SUPERADMIN',
-      kodeEvent: kodeEvent || 'PUSAT',
       username: cfg.SUPERADMIN_USER,
       nama: 'Super Admin',
       issuedAt: Date.now()
@@ -848,16 +1122,56 @@ function handleLogin_(payload) {
     var saToken = saveSession_(saSession);
     return jsonResponse_(true, {
       peran: 'SUPERADMIN',
-      kodeEvent: saSession.kodeEvent,
       nama: saSession.nama,
       username: saSession.username,
       token: saToken
     }, null);
   }
 
-  if (!username || !pin || !kodeEvent || kodeEvent.toUpperCase() === 'PUSAT') {
+  if (cfg.SUPERADMIN_USER && username.toLowerCase() === cfg.SUPERADMIN_USER.toLowerCase()) {
+    var failedSuperAdminEvent = openEventForLoginAudit_(kodeEvent);
+    recordLoginFailure_(username, kodeEvent, failedSuperAdminEvent && failedSuperAdminEvent.ss);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
+  }
+
+  if (!username || !pin) {
     var incompleteEvent = openEventForLoginAudit_(kodeEvent);
     recordLoginFailure_(username, kodeEvent, incompleteEvent && incompleteEvent.ss);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
+  }
+
+  // 2. Penyelenggara bersifat global dan tidak memakai Kode Event.
+  var organizer = null;
+  try {
+    organizer = findOrganizerAccount_(username);
+  } catch (organizerLookupError) {
+    Logger.log('Lookup akun Penyelenggara gagal: ' + organizerLookupError.message);
+  }
+  if (organizer && String(organizer.status || 'Aktif').trim().toUpperCase() !== 'NONAKTIF' &&
+      organizer.pinHash && verifyPin_(pin, organizer.pinHash)) {
+    clearLoginFailures_(failureKey);
+    upgradeGlobalOrganizerPinHash_(organizer, pin);
+    var organizerSession = {
+      peran: 'PENYELENGGARA',
+      username: organizer.username,
+      nama: organizer.nama || 'Penyelenggara',
+      issuedAt: Date.now()
+    };
+    return jsonResponse_(true, Object.assign({}, organizerSession, {
+      token: saveSession_(organizerSession)
+    }), null);
+  }
+
+  if (organizer) {
+    var failedOrganizerEvent = openEventForLoginAudit_(kodeEvent);
+    recordLoginFailure_(username, kodeEvent, failedOrganizerEvent && failedOrganizerEvent.ss);
+    return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
+  }
+
+  // 3. Kode Event hanya diperlukan untuk login Juri.
+  if (!kodeEvent || kodeEvent.toUpperCase() === 'PUSAT') {
+    var noEvent = openEventForLoginAudit_(kodeEvent);
+    recordLoginFailure_(username, kodeEvent, noEvent && noEvent.ss);
     return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
   }
 
@@ -871,67 +1185,40 @@ function handleLogin_(payload) {
   }
   var ov = parseOverviewRaw_(opened.ss);
 
-  // 2. Cek Penyelenggara Utama & Tambahan
-  var pUser = String(ov.Penyelenggara_Username || '').trim();
-  var pHash = String(ov.Penyelenggara_PIN_Hash || '').trim();
-  if (pUser && pHash && username.toLowerCase() === pUser.toLowerCase() && verifyPin_(pin, pHash)) {
-    clearLoginFailures_(failureKey);
-    upgradeOrganizerPinHash_(opened.ss, pUser, pHash, pin);
-    var pSession = {
-      peran: 'PENYELENGGARA',
-      kodeEvent: opened.meta.kodeEvent,
-      username: pUser,
-      nama: String(ov.Penyelenggara_Nama || 'Penyelenggara'),
-      issuedAt: Date.now()
-    };
-    return jsonResponse_(true, Object.assign({}, pSession, { token: saveSession_(pSession) }), null);
-  }
-
-  var extras;
-  try {
-    extras = JSON.parse(ov.Akun_Penyelenggara_JSON || '[]');
-  } catch (error) {
-    throw new Error('Data akun Penyelenggara di Overview tidak valid.');
-  }
-  if (!Array.isArray(extras)) throw new Error('Data akun Penyelenggara harus berupa daftar.');
-  for (var i = 0; i < extras.length; i++) {
-    var ex = extras[i];
-    var exUser = String(ex && ex.username || '').trim();
-    var exHash = String(ex && ex.pinHash || '').trim();
-    if (exUser && exHash && exUser.toLowerCase() === username.toLowerCase() && verifyPin_(pin, exHash)) {
-      clearLoginFailures_(failureKey);
-      upgradeOrganizerPinHash_(opened.ss, exUser, exHash, pin);
-      var exSession = {
-        peran: 'PENYELENGGARA',
-        kodeEvent: opened.meta.kodeEvent,
-        username: exUser,
-        nama: String(ex.nama || 'Penyelenggara'),
-        issuedAt: Date.now()
-      };
-      return jsonResponse_(true, Object.assign({}, exSession, { token: saveSession_(exSession) }), null);
-    }
-  }
-
-  // 3. Cek Juri pada tab Daftar_Juri
+  // 4. Akun Juri dan Stopwatch tetap diverifikasi di spreadsheet event.
   var juriTab = readTabRaw_(opened.ss.getSheetByName('Daftar_Juri'));
+  var juryHeader = eventHeaderMap_(opened.ss.getSheetByName('Daftar_Juri'));
   for (var j = 0; j < juriTab.rows.length; j++) {
     var jr = juriTab.rows[j];
-    var jUser = String(jr[2] || '').trim();
-    var jHash = String(jr[3] || '').trim();
-    var jStatus = String(jr[6] || 'Aktif').trim().toUpperCase();
+    var jUser = String(jr[eventColumn_(juryHeader, 'Username')] || '').trim();
+    var jHash = String(jr[eventColumn_(juryHeader, 'PIN_Hash')] || '').trim();
+    var jStatus = String(jr[eventColumn_(juryHeader, 'Status')] || 'Aktif').trim().toUpperCase();
     if (jUser && jHash && jStatus !== 'NONAKTIF' &&
         jUser.toLowerCase() === username.toLowerCase() && verifyPin_(pin, jHash)) {
       clearLoginFailures_(failureKey);
       upgradeJuriPinHash_(opened.ss, jUser, jHash, pin);
-      var jSlot = Number(jr[0]) || (j + 1);
+      var accountType = String(jr[eventColumn_(juryHeader, 'Jenis_Akun')] || 'JURI').trim().toUpperCase();
+      if (accountType !== 'JURI' && accountType !== 'STOPWATCH') continue;
+      var jSlot = Number(jr[eventColumn_(juryHeader, 'No_Juri')]) || (j + 1);
+      var assignedJenjang = String(jr[eventColumn_(juryHeader, 'Jenjang_Tugas')] || '').trim();
+      var declaredTasks = parseJuriTasks_(jr[eventColumn_(juryHeader, 'Tugas')]);
+      var legacyAspects = parseAspekTugas_(jr[eventColumn_(juryHeader, 'Aspek_Tugas')]);
+      if (accountType === 'JURI' && !declaredTasks.length && legacyAspects.length) {
+        declaredTasks = ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'];
+      }
+      if (accountType === 'JURI' && !declaredTasks.length) continue;
+      var assignedAspects = accountType === 'JURI'
+        ? juriTaskAspects_(opened.ss, assignedJenjang, declaredTasks, legacyAspects)
+        : [];
       var jSession = {
-        peran: 'JURI',
+        peran: accountType,
         kodeEvent: opened.meta.kodeEvent,
         username: jUser,
         nama: String(jr[1] || ('Juri ' + jSlot)),
-        juriSlot: jSlot,
-        jenjangTugas: String(jr[4] || '').trim(),
-        aspekTugas: parseAspekTugas_(jr[5]),
+        juriSlot: accountType === 'JURI' ? jSlot : null,
+        jenjangTugas: assignedJenjang,
+        tugas: declaredTasks,
+        aspekTugas: assignedAspects,
         issuedAt: Date.now()
       };
       return jsonResponse_(true, Object.assign({}, jSession, { token: saveSession_(jSession) }), null);
@@ -940,6 +1227,18 @@ function handleLogin_(payload) {
 
   recordLoginFailure_(username, kodeEvent, opened.ss);
   return jsonResponse_(false, null, LOGIN_FAILURE_MESSAGE);
+}
+
+function upgradeGlobalOrganizerPinHash_(account, pin) {
+  if (!needsPinHashUpgrade_(account.pinHash)) return;
+  var upgradedHash = hashPin_(pin);
+  withScriptLock_(function () {
+    var current = findOrganizerAccount_(account.username);
+    if (!current || current.pinHash !== account.pinHash) return;
+    var sheet = ensureOrganizerAccountSheet_(openMasterSpreadsheet_());
+    var header = organizerHeaderMap_(sheet);
+    sheet.getRange(current.rowIndex, header.columns.pin_hash + 1).setValue(upgradedHash);
+  });
 }
 
 function upgradeSuperAdminPinHash_(expectedHash, pin) {
@@ -989,12 +1288,16 @@ function upgradeJuriPinHash_(ss, username, expectedHash, pin) {
   var upgradedHash = hashPin_(pin);
   withScriptLock_(function () {
     var sheet = ss.getSheetByName('Daftar_Juri');
+    ensureEventRoleColumns_(ss);
+    var header = eventHeaderMap_(sheet);
+    var usernameColumn = eventColumn_(header, 'Username');
+    var hashColumn = eventColumn_(header, 'PIN_Hash');
     var data = readTabRaw_(sheet);
     for (var rowIndex = 0; rowIndex < data.rows.length; rowIndex++) {
       var row = data.rows[rowIndex];
-      if (String(row[2] || '').trim().toLowerCase() === String(username).toLowerCase() &&
-          String(row[3] || '') === expectedHash) {
-        sheet.getRange(rowIndex + 2, 4).setValue(upgradedHash);
+      if (String(row[usernameColumn] || '').trim().toLowerCase() === String(username).toLowerCase() &&
+          String(row[hashColumn] || '') === expectedHash) {
+        sheet.getRange(rowIndex + 2, hashColumn + 1).setValue(upgradedHash);
         return;
       }
     }
@@ -1010,13 +1313,6 @@ function handleLogout_(payload) {
 /* ==================== LIST EVENTS & CREATE EVENT ==================== */
 
 function buildPublicEventDetail_(meta) {
-  var cache = CacheService.getScriptCache();
-  var cacheKey = 'pub_ev:' + meta.kodeEvent.toUpperCase();
-  var cached = cache.get(cacheKey);
-  if (cached) {
-    try { return JSON.parse(cached); } catch (e) { }
-  }
-
   var ss = SpreadsheetApp.openById(meta.spreadsheetId);
   var ov = parseOverviewRaw_(ss);
   var freezeFlag = String(ov.Freeze_Klasemen || ov.Freeze_Landing || '').trim().toUpperCase();
@@ -1034,17 +1330,23 @@ function buildPublicEventDetail_(meta) {
   });
 
   var pesertaRows = readTabRaw_(ss.getSheetByName('Peserta')).rows || [];
+  var pesertaHeader = eventHeaderMap_(ss.getSheetByName('Peserta'));
+  var reguIdx = eventColumn_(pesertaHeader, 'Regu');
   var peserta = [];
   pesertaRows.forEach(function (r) {
     var no = String(r[0] || '').trim();
     if (!no) return;
     var st = String(r[6] || '').trim();
     var sudahTampil = Boolean(performedSet[no]) || st.toUpperCase() === 'SELESAI' || st.toUpperCase() === 'SUDAH TAMPIL';
+    var sekolah = String(r[3] || '').trim();
+    var regu = reguIdx < 0 ? '' : String(r[reguIdx] || '').trim();
     peserta.push({
       noTampil: no,
       jenjang: String(r[1] || '').trim(),
       namaTim: String(r[2] || '').trim(),
-      asalSekolah: String(r[3] || '').trim(),
+      asalSekolah: sekolah,
+      regu: regu,
+      namaTampil: sekolah + (regu ? ' (' + regu + ')' : ''),
       status: sudahTampil ? 'Sudah Tampil' : (st || 'Terdaftar'),
       sudahTampil: sudahTampil
     });
@@ -1078,7 +1380,14 @@ function buildPublicEventDetail_(meta) {
     penanggungjawab: String(ov.Penanggungjawab_Event || meta.penanggungjawab || ''),
     instansi: String(ov.Instansi_Penyelenggara_Event || meta.instansi || ''),
     venue: String(ov.Venue || ov.Lokasi || ''),
+    lokasi: String(ov.Lokasi || ''),
     tanggal: String(ov.Tanggal || meta.tanggal || ''),
+    tingkatanEvent: String(ov.Tingkatan_Event || ''),
+    provinsi: String(ov.Provinsi || ''),
+    kabupatenKota: String(ov.Kabupaten_Kota || ''),
+    tanggalMulai: String(ov.Tanggal_Mulai || ov.Tanggal || ''),
+    tanggalSelesai: String(ov.Tanggal_Selesai || ''),
+    jenjangAktif: String(ov.Jenjang_Aktif || ''),
     status: String(ov.Status || meta.status || 'Draft'),
     logoUrl: String(ov.Logo_URL || ''),
     pamfletUrl: String(ov.Pamflet_URL || ''),
@@ -1087,7 +1396,6 @@ function buildPublicEventDetail_(meta) {
     klasemen: klasemen
   };
 
-  try { cache.put(cacheKey, JSON.stringify(detail), 20); } catch (e) { }
   return detail;
 }
 
@@ -1109,6 +1417,13 @@ function handleListEvents_(payload) {
       instansi: String(masterRowValue_(r, header.columns, 'Instansi_Penyelenggara_Event') || '').trim(),
       tanggal: tanggal instanceof Date ? Utilities.formatDate(tanggal, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(tanggal || ''),
       status: String(masterRowValue_(r, header.columns, 'Status') || '').trim(),
+      tingkatanEvent: String(masterRowValue_(r, header.columns, 'Tingkatan_Event') || '').trim(),
+      provinsi: String(masterRowValue_(r, header.columns, 'Provinsi') || '').trim(),
+      kabupatenKota: String(masterRowValue_(r, header.columns, 'Kabupaten_Kota') || '').trim(),
+      tanggalSelesai: masterRowValue_(r, header.columns, 'Tanggal_Selesai') instanceof Date
+        ? Utilities.formatDate(masterRowValue_(r, header.columns, 'Tanggal_Selesai'), Session.getScriptTimeZone(), 'yyyy-MM-dd')
+        : String(masterRowValue_(r, header.columns, 'Tanggal_Selesai') || ''),
+      pamfletUrl: String(masterRowValue_(r, header.columns, 'Pamflet_URL') || ''),
       spreadsheetId: String(masterRowValue_(r, header.columns, 'Spreadsheet_ID_Event') || '').trim(),
       folderId: String(masterRowValue_(r, header.columns, 'Folder_ID_Event') || '').trim()
     };
@@ -1119,7 +1434,12 @@ function handleListEvents_(payload) {
       penanggungjawab: meta.penanggungjawab,
       instansi: meta.instansi,
       tanggal: meta.tanggal,
-      status: meta.status
+      status: meta.status,
+      tingkatanEvent: meta.tingkatanEvent,
+      provinsi: meta.provinsi,
+      kabupatenKota: meta.kabupatenKota,
+      tanggalSelesai: meta.tanggalSelesai,
+      pamfletUrl: meta.pamfletUrl
     });
   }
 
@@ -1136,8 +1456,101 @@ function handleListEvents_(payload) {
   return jsonResponse_(true, { events: events, selected: selected }, null);
 }
 
+function handleListMyEvents_(payload) {
+  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA']);
+  var sheet = openMasterSheet_();
+  var header = masterHeaderMap_(sheet);
+  var values = sheet.getDataRange().getValues();
+  var events = [];
+  for (var i = 1; i < values.length; i++) {
+    var row = values[i];
+    var owner = String(masterRowValue_(row, header.columns, 'Pemilik_Username') || '').trim();
+    if (session.peran !== 'SUPERADMIN' &&
+        owner.toLowerCase() !== String(session.username || '').trim().toLowerCase()) continue;
+    var kodeEvent = String(masterRowValue_(row, header.columns, 'Kode_Event') || '').trim();
+    if (!kodeEvent) continue;
+    var tanggal = masterRowValue_(row, header.columns, 'Tanggal');
+    var selesai = masterRowValue_(row, header.columns, 'Tanggal_Selesai');
+    events.push({
+      kodeEvent: kodeEvent,
+      namaEvent: String(masterRowValue_(row, header.columns, 'Nama_Event') || '').trim(),
+      penanggungjawab: String(masterRowValue_(row, header.columns, 'Penanggungjawab_Event') || '').trim(),
+      instansi: String(masterRowValue_(row, header.columns, 'Instansi_Penyelenggara_Event') || '').trim(),
+      tanggal: tanggal instanceof Date ? Utilities.formatDate(tanggal, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(tanggal || ''),
+      status: String(masterRowValue_(row, header.columns, 'Status') || '').trim(),
+      tingkatanEvent: String(masterRowValue_(row, header.columns, 'Tingkatan_Event') || '').trim(),
+      provinsi: String(masterRowValue_(row, header.columns, 'Provinsi') || '').trim(),
+      kabupatenKota: String(masterRowValue_(row, header.columns, 'Kabupaten_Kota') || '').trim(),
+      tanggalSelesai: selesai instanceof Date ? Utilities.formatDate(selesai, Session.getScriptTimeZone(), 'yyyy-MM-dd') : String(selesai || ''),
+      pamfletUrl: String(masterRowValue_(row, header.columns, 'Pamflet_URL') || '')
+    });
+  }
+  return jsonResponse_(true, { events: events }, null);
+}
+
+function organizerAccountsForAdmin_() {
+  var masterSs = openMasterSpreadsheet_();
+  var sheet = ensureOrganizerAccountSheet_(masterSs);
+  var header = organizerHeaderMap_(sheet);
+  var accounts = [];
+  var master = openMasterSheet_();
+  var masterHeader = masterHeaderMap_(master);
+  var masterRows = master.getDataRange().getValues();
+  var eventCounts = Object.create(null);
+  masterRows.slice(1).forEach(function (row) {
+    var owner = String(masterRowValue_(row, masterHeader.columns, 'Pemilik_Username') || '').trim().toLowerCase();
+    if (owner) eventCounts[owner] = (eventCounts[owner] || 0) + 1;
+  });
+  sheet.getDataRange().getValues().slice(1).forEach(function (row) {
+    var username = String(row[header.columns.username] || '').trim();
+    if (!username) return;
+    accounts.push({
+      username: username,
+      nama: String(row[header.columns.nama] || '').trim(),
+      status: String(row[header.columns.status] || 'Aktif').trim() || 'Aktif',
+      dibuat: row[header.columns.dibuat] || '',
+      hasPin: Boolean(String(row[header.columns.pin_hash] || '').trim()),
+      eventCount: eventCounts[username.toLowerCase()] || 0
+    });
+  });
+  return accounts;
+}
+
+function globalOrganizerUsernameSet_() {
+  var sheet = ensureOrganizerAccountSheet_(openMasterSpreadsheet_());
+  var header = organizerHeaderMap_(sheet);
+  var used = Object.create(null);
+  sheet.getDataRange().getValues().slice(1).forEach(function (row) {
+    var username = String(row[header.columns.username] || '').trim().toLowerCase();
+    if (username) used[username] = true;
+  });
+  return used;
+}
+
+function eventJuriUsernameSet_() {
+  var master = openMasterSheet_();
+  var header = masterHeaderMap_(master);
+  var used = Object.create(null);
+  master.getDataRange().getValues().slice(1).forEach(function (row) {
+    var spreadsheetId = String(masterRowValue_(row, header.columns, 'Spreadsheet_ID_Event') || '').trim();
+    if (!spreadsheetId) return;
+    var juriSheet = SpreadsheetApp.openById(spreadsheetId).getSheetByName('Daftar_Juri');
+    if (!juriSheet) return;
+    readTabRaw_(juriSheet).rows.forEach(function (juriRow) {
+      var username = String(juriRow[2] || '').trim().toLowerCase();
+      if (username) used[username] = true;
+    });
+  });
+  return used;
+}
+
+function handleListOrganizerAccounts_(payload) {
+  requireAuth_(payload, ['SUPERADMIN']);
+  return jsonResponse_(true, { accounts: organizerAccountsForAdmin_() }, null);
+}
+
 function handleCreateEvent_(payload) {
-  var session = requireAuth_(payload, ['SUPERADMIN']);
+  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA']);
   var kodeEvent = String(payload.kodeEvent || '').trim();
   var namaEvent = String(payload.namaEvent || '').trim();
   var pj = String(payload.penanggungjawab || '').trim();
@@ -1148,14 +1561,38 @@ function handleCreateEvent_(payload) {
     return jsonResponse_(false, null, 'Status event tidak dikenali.');
   }
   var venue = String(payload.venue || '').trim();
+  var level = String(payload.tingkatanEvent || '').trim();
+  var provinsi = String(payload.provinsi || '').trim();
+  var kabupatenKota = String(payload.kabupatenKota || '').trim();
+  var lokasi = String(payload.lokasi || '').trim();
+  var tanggalMulai = String(payload.tanggalMulai || tanggal).trim();
+  var tanggalSelesai = String(payload.tanggalSelesai || '').trim();
   var jenjangParts = normalizeJenjangList_(payload.jenjangAktif);
   var jenjangAktif = jenjangParts.length ? jenjangParts.join(',') : 'SMP/MTs,SMA/SMK/MA';
-  var adminUser = String(payload.adminUsername || payload.penyelenggaraUsername || 'panitia').trim();
-  var adminNama = String(payload.adminNama || payload.penyelenggaraNama || 'Penyelenggara Utama').trim();
-  var adminPin = String(payload.adminPin || payload.penyelenggaraPin || '').trim();
+  var ownerUsername = session.peran === 'PENYELENGGARA'
+    ? String(session.username || '').trim()
+    : String(payload.pemilikUsername || '').trim();
+  var owner = ownerUsername ? findOrganizerAccount_(ownerUsername) : null;
 
-  if (!kodeEvent || !namaEvent || !pj || !instansi || !tanggal || !adminUser || !adminNama || !/^\d{4,6}$/.test(adminPin)) {
-    return jsonResponse_(false, null, 'Data event dan PIN Penyelenggara awal wajib dilengkapi.');
+  if (!kodeEvent || !namaEvent || !pj || !instansi || !tanggalMulai) {
+    return jsonResponse_(false, null, 'Data event wajib dilengkapi.');
+  }
+  if (!owner || String(owner.status || 'Aktif').trim().toUpperCase() === 'NONAKTIF') {
+    return jsonResponse_(false, null, 'Pilih akun Penyelenggara aktif sebagai pemilik event.');
+  }
+  if (['Nasional', 'Provinsi', 'Kabupaten'].indexOf(level) === -1) {
+    return jsonResponse_(false, null, 'Pilih tingkatan event terlebih dahulu.');
+  }
+  if (level !== 'Nasional' && !provinsi) return jsonResponse_(false, null, 'Provinsi wajib dipilih.');
+  if (level === 'Kabupaten' && !kabupatenKota) return jsonResponse_(false, null, 'Kabupaten/Kota wajib dipilih.');
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(tanggalMulai)) {
+    return jsonResponse_(false, null, 'Tanggal mulai harus berformat tahun-bulan-hari.');
+  }
+  if (tanggalSelesai && !/^\d{4}-\d{2}-\d{2}$/.test(tanggalSelesai)) {
+    return jsonResponse_(false, null, 'Tanggal selesai harus berformat tahun-bulan-hari.');
+  }
+  if (tanggalSelesai && tanggalSelesai < tanggalMulai) {
+    return jsonResponse_(false, null, 'Tanggal selesai tidak boleh sebelum tanggal mulai.');
   }
 
   var data = withScriptLock_(function () {
@@ -1179,8 +1616,14 @@ function handleCreateEvent_(payload) {
         ['Nama_Event', namaEvent],
         ['Penanggungjawab_Event', pj],
         ['Instansi_Penyelenggara_Event', instansi],
+        ['Tingkatan_Event', level],
+        ['Provinsi', provinsi],
+        ['Kabupaten_Kota', kabupatenKota],
+        ['Lokasi', lokasi],
         ['Venue', venue],
-        ['Tanggal', tanggal],
+        ['Tanggal', tanggalMulai],
+        ['Tanggal_Mulai', tanggalMulai],
+        ['Tanggal_Selesai', tanggalSelesai],
         ['Status', status],
         ['Jenjang_Aktif', jenjangAktif],
         ['Jumlah_Juri', Number(payload.jumlahJuri) || 3],
@@ -1190,9 +1633,9 @@ function handleCreateEvent_(payload) {
         ['Freeze_Klasemen', 'FALSE'],
         ['Logo_URL', ''],
         ['Pamflet_URL', ''],
-        ['Penyelenggara_Username', adminUser],
-        ['Penyelenggara_Nama', adminNama],
-        ['Penyelenggara_PIN_Hash', hashPin_(adminPin)],
+        ['Penyelenggara_Username', owner.username],
+        ['Penyelenggara_Nama', owner.nama],
+        ['Penyelenggara_PIN_Hash', ''],
         ['Akun_Penyelenggara_JSON', '[]']
       ];
       var ovSheet = ss.getSheetByName('Overview');
@@ -1206,7 +1649,13 @@ function handleCreateEvent_(payload) {
       masterRow[masterHeader.columns[masterHeaderKey_('Nama_Event')]] = namaEvent;
       masterRow[masterHeader.columns[masterHeaderKey_('Penanggungjawab_Event')]] = pj;
       masterRow[masterHeader.columns[masterHeaderKey_('Instansi_Penyelenggara_Event')]] = instansi;
-      masterRow[masterHeader.columns[masterHeaderKey_('Tanggal')]] = tanggal;
+      masterRow[masterHeader.columns[masterHeaderKey_('Tanggal')]] = tanggalMulai;
+      masterRow[masterHeader.columns[masterHeaderKey_('Tingkatan_Event')]] = level;
+      masterRow[masterHeader.columns[masterHeaderKey_('Provinsi')]] = provinsi;
+      masterRow[masterHeader.columns[masterHeaderKey_('Kabupaten_Kota')]] = kabupatenKota;
+      masterRow[masterHeader.columns[masterHeaderKey_('Tanggal_Selesai')]] = tanggalSelesai;
+      masterRow[masterHeader.columns[masterHeaderKey_('Pamflet_URL')]] = '';
+      masterRow[masterHeader.columns[masterHeaderKey_('Pemilik_Username')]] = owner.username;
       masterRow[masterHeader.columns[masterHeaderKey_('Status')]] = status;
       masterRow[masterHeader.columns[masterHeaderKey_('Spreadsheet_ID_Event')]] = dbCopy.getId();
       masterRow[masterHeader.columns[masterHeaderKey_('Folder_ID_Event')]] = eventFolder.getId();
@@ -1219,7 +1668,7 @@ function handleCreateEvent_(payload) {
         namaEvent: namaEvent,
         spreadsheetId: dbCopy.getId(),
         folderId: eventFolder.getId(),
-        penyelenggaraUsername: adminUser
+        pemilikUsername: owner.username
       };
     });
   });
@@ -1246,6 +1695,7 @@ function parseJuriSubmissionAudit_(row) {
   if (fields.length < 4 || fields[0] !== 'JURI_SUBMISSION') return null;
   return {
     action: action,
+    username: String(row[1] || ''),
     jenjang: fields[1],
     noTampil: fields[2],
     juriSlot: Number(fields[3]),
@@ -1266,6 +1716,7 @@ function getJuriSubmissionLocks_(ss, jenjang, juriSlot) {
       noTampil: entry.noTampil,
       jenjang: entry.jenjang,
       juriSlot: entry.juriSlot,
+      username: entry.username,
       locked: entry.action === 'KIRIM_NILAI_JURI',
       waktu: entry.waktu
     };
@@ -1312,7 +1763,175 @@ function filterJuriTeamTab_(tabData, juriSlot, allowedAbasSet) {
   return { headers: filteredHeaders, rows: filteredRows };
 }
 
+function safeParticipantRows_(ss) {
+  var tab = readTabRaw_(ss.getSheetByName('Peserta'));
+  var headers = tab.headers.map(function (header) {
+    return String(header || '').trim().toLowerCase();
+  });
+  var statusIdx = headers.indexOf('status');
+  var reguIdx = headers.indexOf('regu');
+  return {
+    headers: EVENT_PARTICIPANT_HEADERS,
+    rows: tab.rows.map(function (row) {
+      return [
+        row[0],
+        row[1],
+        row[2],
+        row[3],
+        '',
+        '',
+        statusIdx < 0 ? '' : row[statusIdx],
+        reguIdx < 0 ? '' : row[reguIdx]
+      ];
+    })
+  };
+}
+
+function buildJuriRekapState_(ss, ov, session) {
+  var tabs = { Peserta: safeParticipantRows_(ss) };
+  ss.getSheets().forEach(function (sheet) {
+    var name = sheet.getName();
+    if (isOfficialScoreTab_(name)) tabs[name] = readTabRaw_(sheet);
+  });
+  var aspectTab = readTabRaw_(ss.getSheetByName('Aspek_Penilaian'));
+  var rubricTab = readTabRaw_(ss.getSheetByName('Rubrik_Aba_Aba'));
+  if (aspectTab.headers.length) tabs.Aspek_Penilaian = aspectTab;
+  if (rubricTab.headers.length) tabs.Rubrik_Aba_Aba = rubricTab;
+  return {
+    overview: {
+      Kode_Event: ov.Kode_Event || '',
+      Nama_Event: ov.Nama_Event || '',
+      Status: ov.Status || '',
+      Status_Validasi_Nilai: ov.Status_Validasi_Nilai || 'BELUM'
+    },
+    tabs: tabs,
+    roleContext: {
+      peran: session.peran,
+      kodeEvent: session.kodeEvent,
+      nama: session.nama,
+      juriSlot: session.juriSlot || null,
+      jenjangTugas: session.jenjangTugas || '',
+      aspekTugas: parseAspekTugas_(session.aspekTugas),
+      tugas: ['REKAP'],
+      readOnly: true
+    }
+  };
+}
+
+function buildJuriPenaltyState_(ss, ov, session) {
+  var participants = safeParticipantRows_(ss);
+  var penaltyTab = readTabRaw_(ss.getSheetByName('Waktu_Penalti'));
+  var timer = readTabRaw_(ss.getSheetByName('Timer_Lapangan'));
+  var timerColumns = [
+    'No_Tampil', 'Nama_Tim', 'Jenjang', 'Penalti_Peringkat', 'Penalti_Umum',
+    'Status', 'Durasi_Detik', 'Penalti_Manual_JSON'
+  ];
+  var indices = timerColumns.map(function (name) {
+    return timer.headers.map(function (header) {
+      return String(header || '').trim().toLowerCase();
+    }).indexOf(name.toLowerCase());
+  });
+  var safeTimer = {
+    headers: timerColumns,
+    rows: timer.rows.map(function (row) {
+      return indices.map(function (index) { return index < 0 ? '' : row[index]; });
+    })
+  };
+  return {
+    overview: {
+      Kode_Event: ov.Kode_Event || '',
+      Nama_Event: ov.Nama_Event || '',
+      Status: ov.Status || '',
+      Status_Validasi_Nilai: ov.Status_Validasi_Nilai || 'BELUM'
+    },
+    tabs: {
+      Peserta: participants,
+      Waktu_Penalti: penaltyTab,
+      Timer_Lapangan: safeTimer
+    },
+    roleContext: {
+      peran: session.peran,
+      kodeEvent: session.kodeEvent,
+      nama: session.nama,
+      jenjangTugas: session.jenjangTugas || '',
+      tugas: ['PENGURANGAN'],
+      readOnly: false,
+      finalizedTeams: getFinalizedTeams_(ss)
+    }
+  };
+}
+
+function buildStopwatchState_(ss, ov, session) {
+  var participants = safeParticipantRows_(ss);
+  var config = timerConfig_(ss, ov);
+  var timer = readTabRaw_(ss.getSheetByName('Timer_Lapangan'));
+  var timerColumns = [
+    'No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai',
+    'Durasi_Detik', 'Status', 'Durasi_Milidetik'
+  ];
+  var indices = timerColumns.map(function (name) {
+    return timer.headers.map(function (header) {
+      return String(header || '').trim().toLowerCase();
+    }).indexOf(name.toLowerCase());
+  });
+  var safeTimer = {
+    headers: timerColumns,
+    rows: timer.rows.map(function (row) {
+      return indices.map(function (index) { return index < 0 ? '' : row[index]; });
+    })
+  };
+  return {
+    overview: {
+      Kode_Event: ov.Kode_Event || '',
+      Nama_Event: ov.Nama_Event || '',
+      Status: ov.Status || '',
+      Durasi_Target_Detik: config.maxSeconds
+    },
+    timeSettings: {
+      maxSeconds: config.maxSeconds,
+      overtimeRate: config.overtimeRate,
+      overtimeUnit: config.overtimeUnit,
+      rounding: config.rounding,
+      timePenaltyRealm: config.timePenaltyRealm,
+      minSeconds: config.minSeconds,
+      minimumRule: config.minimumRule,
+      minimumValue: config.minimumValue
+    },
+    tabs: { Peserta: participants, Timer_Lapangan: safeTimer },
+    roleContext: {
+      peran: 'STOPWATCH',
+      kodeEvent: session.kodeEvent,
+      nama: session.nama,
+      readOnly: false
+    }
+  };
+}
+
 function buildJuriState_(ss, ov, session) {
+  var tasks = parseJuriTasks_(session.tugas);
+  var hasScoringTask = tasks.some(function (task) {
+    return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+  });
+  if (tasks.indexOf('REKAP') !== -1 && !hasScoringTask) {
+    var rekapState = buildJuriRekapState_(ss, ov, session);
+    if (tasks.indexOf('PENGURANGAN') !== -1) {
+      var penaltyState = buildJuriPenaltyState_(ss, ov, session);
+      rekapState.tabs.Waktu_Penalti = penaltyState.tabs.Waktu_Penalti;
+      rekapState.tabs.Timer_Lapangan = penaltyState.tabs.Timer_Lapangan;
+    }
+    rekapState.roleContext.tugas = tasks;
+    rekapState.roleContext.readOnly = tasks.length === 1;
+    return rekapState;
+  }
+  var penaltyState = tasks.indexOf('PENGURANGAN') !== -1
+    ? buildJuriPenaltyState_(ss, ov, session)
+    : null;
+  if (!tasks.some(function (task) {
+    return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+  })) {
+    if (penaltyState) return penaltyState;
+    throw new Error('Akses ditolak.');
+  }
   var assignedJen = String(session.jenjangTugas || '').trim();
   var assignedAspek = parseAspekTugas_(session.aspekTugas);
   if (!assignedJen || !assignedAspek.length) {
@@ -1331,7 +1950,7 @@ function buildJuriState_(ss, ov, session) {
     Status_Validasi_Nilai: ov.Status_Validasi_Nilai || 'BELUM'
   };
 
-  var pesertaRaw = readTabRaw_(ss.getSheetByName('Peserta'));
+  var pesertaRaw = safeParticipantRows_(ss);
   var pesertaFiltered = pesertaRaw.rows.filter(function (r) {
     if (!String(r[0] || '').trim()) return false;
     return String(r[1] || '').trim() === assignedJen;
@@ -1361,6 +1980,11 @@ function buildJuriState_(ss, ov, session) {
     Aspek_Penilaian: { headers: aspekRaw.headers, rows: aspekFiltered },
     Rubrik_Aba_Aba: { headers: rubrikRaw.headers, rows: rubrikFiltered }
   };
+  var safeTimer = buildStopwatchState_(ss, ov, session).tabs.Timer_Lapangan;
+  safeTimer.rows = safeTimer.rows.filter(function (row) {
+    return String(row[2] || '').trim() === assignedJen;
+  });
+  tabs.Timer_Lapangan = safeTimer;
 
   // Sertakan hanya tab TIM milik jenjang yang ditugaskan, dengan kolom juri lain disembunyikan
   var allowedTeamPrefix = {};
@@ -1386,6 +2010,17 @@ function buildJuriState_(ss, ov, session) {
     }
   });
 
+  if (penaltyState) {
+    tabs.Waktu_Penalti = penaltyState.tabs.Waktu_Penalti;
+    tabs.Timer_Lapangan = penaltyState.tabs.Timer_Lapangan;
+  }
+  if (tasks.indexOf('REKAP') !== -1) {
+    var allValuesState = buildJuriRekapState_(ss, ov, session);
+    Object.keys(allValuesState.tabs).forEach(function (name) {
+      tabs[name] = allValuesState.tabs[name];
+    });
+  }
+
   return {
     overview: safeOverview,
     tabs: tabs,
@@ -1395,6 +2030,8 @@ function buildJuriState_(ss, ov, session) {
       nama: session.nama,
       juriSlot: session.juriSlot,
       jenjangTugas: assignedJen,
+      tugas: tasks,
+      readOnly: false,
       aspekTugas: assignedAspek,
       lockedTeams: getJuriSubmissionLocks_(ss, assignedJen, session.juriSlot || 1),
       softClaims: activeClaims,
@@ -1406,7 +2043,7 @@ function buildJuriState_(ss, ov, session) {
 }
 
 function handleGetDataState_(payload) {
-  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA', 'JURI']);
+  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA', 'JURI', 'STOPWATCH']);
   var kodeEvent = assertEventScope_(session, payload.kodeEvent || session.kodeEvent);
   var opened = openEventSpreadsheet_(kodeEvent);
   var ov = parseOverviewRaw_(opened.ss);
@@ -1414,17 +2051,56 @@ function handleGetDataState_(payload) {
   if (session.peran === 'JURI') {
     return jsonResponse_(true, buildJuriState_(opened.ss, ov, session), null);
   }
+  if (session.peran === 'STOPWATCH') {
+    return jsonResponse_(true, buildStopwatchState_(opened.ss, ov, session), null);
+  }
 
   var tabs = {};
   opened.ss.getSheets().forEach(function (sh) {
     var name = sh.getName();
     var data = readTabRaw_(sh);
-    if (name === 'Daftar_Juri') {
-      // Jangan pernah kirim hash PIN juri ke browser
+    if (name === 'Overview') {
+      data.rows = data.rows.filter(function (row) {
+        return !/pin|hash|token/i.test(String(row[0] || '').trim());
+      }).map(function (row) {
+        var copy = row.slice();
+        var key = String(copy[0] || '').trim();
+        if (key === 'Akun_Penyelenggara_JSON') {
+          try {
+            copy[1] = JSON.stringify(JSON.parse(copy[1] || '[]').map(function (account) {
+              return { username: account.username || '', nama: account.nama || '' };
+            }));
+          } catch (overviewParseError) {
+            copy[1] = '[]';
+          }
+        }
+        return copy;
+      });
+    } else if (name === 'Daftar_Juri') {
+      var headers = data.headers.map(function (header) {
+        return String(header == null ? '' : header).trim().toLowerCase();
+      });
+      data.headers = data.headers.map(function (header, index) {
+        return /pin|hash|token/.test(headers[index]) ? '' : header;
+      });
       data.rows = data.rows.map(function (r) {
         var copy = r.slice();
-        copy[3] = '';
+        headers.forEach(function (header, index) {
+          if (/pin|hash|token/.test(header)) copy[index] = '';
+        });
         return copy;
+      });
+    } else {
+      var sensitiveColumns = data.headers.map(function (header) {
+        return /pin|hash|token/i.test(String(header == null ? '' : header));
+      });
+      data.headers = data.headers.map(function (header, index) {
+        return sensitiveColumns[index] ? '' : header;
+      });
+      data.rows = data.rows.map(function (row) {
+        return row.map(function (value, index) {
+          return sensitiveColumns[index] ? '' : value;
+        });
       });
     }
     tabs[name] = data;
@@ -1471,20 +2147,25 @@ function handleGetPublicLiveScore_(payload) {
   };
 
   var participants = readTabRaw_(opened.ss.getSheetByName('Peserta'));
+  var participantHeader = eventHeaderMap_(opened.ss.getSheetByName('Peserta'));
+  var reguIdx = eventColumn_(participantHeader, 'Regu');
   var gradeParticipants = participants.rows.filter(function (row) {
     return String(row[1] || '').trim() === jenjang && String(row[0] || '').trim();
   });
   var tabs = {
     Peserta: {
-      headers: ['No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Status'],
+      headers: ['No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Status', 'Regu', 'Nama_Tampil'],
       rows: gradeParticipants.map(function (row) {
-        return [row[0], row[1], row[2], row[3], row[6]];
+        var regu = reguIdx < 0 ? '' : String(row[reguIdx] || '').trim();
+        var school = String(row[3] || '').trim();
+        return [row[0], row[1], row[2], school, row[6], regu,
+          school + (regu ? ' (' + regu + ')' : '')];
       })
     }
   };
-  ['Aspek_Penilaian', 'Rubrik_Aba_Aba', 'Kejuaraan', 'Timer_Lapangan'].forEach(function (name) {
+  ['Aspek_Penilaian', 'Rubrik_Aba_Aba', 'Kejuaraan'].forEach(function (name) {
     var data = readTabRaw_(opened.ss.getSheetByName(name));
-    var gradeIndex = name === 'Timer_Lapangan' || name === 'Kejuaraan' ? 2 : 3;
+    var gradeIndex = name === 'Kejuaraan' ? 2 : 3;
     tabs[name] = {
       headers: data.headers,
       rows: data.rows.filter(function (row) {
@@ -1492,30 +2173,34 @@ function handleGetPublicLiveScore_(payload) {
       })
     };
   });
-  var juryRows = readTabRaw_(opened.ss.getSheetByName('Daftar_Juri'));
-  var publicJudges = juryRows.rows.filter(function (row) {
-    var rawGrades = String(row[4] || '').trim();
-    var assignedGrades = rawGrades.split(',').map(function (item) { return item.trim(); });
-    if (rawGrades.charAt(0) === '[') {
-      try {
-        var parsedGrades = JSON.parse(rawGrades);
-        if (Array.isArray(parsedGrades)) assignedGrades = parsedGrades.map(function (item) { return String(item); });
-      } catch (gradeParseError) {
-        throw new Error('Daftar jenjang tugas Juri tidak valid.');
-      }
-    }
-    return assignedGrades.indexOf(jenjang) !== -1 &&
-      !/^Nonaktif$/i.test(String(row[6] || '').trim());
+  var timer = readTabRaw_(opened.ss.getSheetByName('Timer_Lapangan'));
+  var publicTimerHeaders = [
+    'No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai',
+    'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat',
+    'Penalti_Umum', 'Batas_Nilai_Peringkat', 'Batas_Nilai_Umum'
+  ];
+  var publicTimerIndices = publicTimerHeaders.map(function (name) {
+    return timer.headers.map(function (header) {
+      return String(header || '').trim().toLowerCase();
+    }).indexOf(name.toLowerCase());
   });
+  tabs.Timer_Lapangan = {
+    headers: publicTimerHeaders,
+    rows: timer.rows.filter(function (row) {
+      return String(row[publicTimerIndices[2]] || '').trim() === jenjang;
+    }).map(function (row) {
+      return publicTimerIndices.map(function (index) {
+        return index < 0 ? '' : row[index];
+      });
+    })
+  };
   tabs.Daftar_Juri = {
     headers: ['No_Juri', 'Nama_Juri', 'Jenjang_Tugas', 'Status'],
-    rows: publicJudges.map(function (row) {
-      return [row[0], row[1], jenjang, row[6]];
-    })
+    rows: [['1', 'Rekapitulasi', jenjang, 'Aktif']]
   };
   gradeParticipants.forEach(function (participant) {
     var name = teamSheetName_(jenjang, String(participant[0] || '').trim());
-    var tab = readTabRaw_(opened.ss.getSheetByName(name));
+    var tab = publicAggregateTeamTab_(opened.ss.getSheetByName(name));
     if (tab.headers.length) tabs[name] = tab;
   });
   if (isPublicLiveScoreFrozen_(parseOverviewRaw_(opened.ss), opened.meta)) {
@@ -1529,6 +2214,39 @@ function handleGetPublicLiveScore_(payload) {
   }, null);
 }
 
+function publicAggregateTeamTab_(sheet) {
+  var tab = readTabRaw_(sheet);
+  if (!tab.headers.length) return tab;
+  var scoreIndices = [];
+  tab.headers.forEach(function (header, index) {
+    if (/^J\d+$/i.test(String(header || '').trim())) scoreIndices.push(index);
+  });
+  var codeIndex = tab.headers.map(function (header) {
+    return String(header || '').trim().toLowerCase();
+  }).indexOf('kode_aba');
+  return {
+    headers: ['Aba_Aba', 'J1', 'Kode_Aba'],
+    rows: tab.rows.map(function (row) {
+      var hasScore = false;
+      var total = 0;
+      scoreIndices.forEach(function (index) {
+        var value = row[index];
+        if (value === '' || value === null || value === undefined) return;
+        var score = Number(value);
+        if (isFinite(score)) {
+          total += score;
+          hasScore = true;
+        }
+      });
+      return [
+        row[0],
+        hasScore ? total : '',
+        codeIndex < 0 ? '' : row[codeIndex]
+      ];
+    })
+  };
+}
+
 function isPublicLiveScoreFrozen_(overview, meta) {
   var flag = String(overview.Freeze_Klasemen || overview.Freeze_Landing || '').trim().toUpperCase();
   return ['TRUE', 'FREEZE', 'YA'].indexOf(flag) !== -1 ||
@@ -1538,15 +2256,49 @@ function isPublicLiveScoreFrozen_(overview, meta) {
 /* ==================== OPERASI TULIS BATCH & AUDIT ==================== */
 
 function getRubricRowsForJuri_(ss, jenjang) {
-  return readTabRaw_(ss.getSheetByName('Rubrik_Aba_Aba')).rows.filter(function (row) {
-    return String(row[3] || '').trim() === jenjang && String(row[0] || '').trim();
+  var rubricTab = readTabRaw_(ss.getSheetByName('Rubrik_Aba_Aba'));
+  var rubricColumns = Object.create(null);
+  rubricTab.headers.forEach(function (header, index) {
+    rubricColumns[String(header || '').trim().toLowerCase()] = index;
+  });
+  var aspectTab = readTabRaw_(ss.getSheetByName('Aspek_Penilaian'));
+  var aspectColumns = Object.create(null);
+  aspectTab.headers.forEach(function (header, index) {
+    aspectColumns[String(header || '').trim().toLowerCase()] = index;
+  });
+  var aspectMap = Object.create(null);
+  var aspectJenjangIndex = aspectColumns.jenjang === undefined ? 3 : aspectColumns.jenjang;
+  var aspectCodeIndex = aspectColumns.kode_aspek === undefined ? 0 : aspectColumns.kode_aspek;
+  var aspectTypeIndex = aspectColumns.tipe_input === undefined ? 5 : aspectColumns.tipe_input;
+  aspectTab.rows.forEach(function (row) {
+    if (String(row[aspectJenjangIndex] || '').trim() !== jenjang) return;
+    var code = String(row[aspectCodeIndex] || '').trim();
+    if (code) aspectMap[code] = String(row[aspectTypeIndex] || 'TOMBOL').trim().toUpperCase();
+  });
+  var jenjangIndex = rubricColumns.jenjang === undefined ? 3 : rubricColumns.jenjang;
+  var codeIndex = rubricColumns.kode_aba === undefined ? 0 : rubricColumns.kode_aba;
+  return rubricTab.rows.filter(function (row) {
+    return String(row[jenjangIndex] || '').trim() === jenjang && String(row[codeIndex] || '').trim();
   }).map(function (row) {
+    var choiceValue = rubricColumns.pilihan_nilai_json === undefined ? '' : row[rubricColumns.pilihan_nilai_json];
+    var choices = [];
+    if (String(choiceValue || '').trim()) {
+      try {
+        choices = JSON.parse(String(choiceValue));
+      } catch (error) {
+        throw new Error('Daftar pilihan nilai butir ' + String(row[codeIndex]) + ' tidak valid.');
+      }
+      if (!Array.isArray(choices)) throw new Error('Daftar pilihan nilai butir ' + String(row[codeIndex]) + ' harus berupa array.');
+    }
     return {
-      code: String(row[0] || '').trim(),
-      name: String(row[1] || row[0] || '').trim(),
-      aspectCode: String(row[4] || '').trim(),
-      maxScore: Number(row[5]),
-      order: Number(row[6]) || 0
+      code: String(row[codeIndex] || '').trim(),
+      name: String(row[rubricColumns.nama_aba === undefined ? 1 : rubricColumns.nama_aba] ||
+        row[codeIndex] || '').trim(),
+      aspectCode: String(row[rubricColumns.kode_aspek === undefined ? 4 : rubricColumns.kode_aspek] || '').trim(),
+      maxScore: Number(row[rubricColumns.nilai_maks === undefined ? 5 : rubricColumns.nilai_maks]),
+      order: Number(row[rubricColumns.urutan === undefined ? 6 : rubricColumns.urutan]) || 0,
+      choices: choices.map(Number),
+      aspectType: aspectMap[String(row[rubricColumns.kode_aspek === undefined ? 4 : rubricColumns.kode_aspek] || '').trim()] || 'TOMBOL'
     };
   }).sort(function (a, b) { return a.order - b.order; });
 }
@@ -1681,7 +2433,15 @@ function handleEnsureTeamSheet_(payload) {
 
 function handleSubmitJuriScores_(payload) {
   var session = requireAuth_(payload, ['JURI']);
+  if (payload.clientRole === 'JURI' &&
+      String(payload.clientUsername || '').toLowerCase() !== String(session.username || '').toLowerCase()) {
+    throw new Error('Akses ditolak.');
+  }
   var kodeEvent = assertEventScope_(session, payload.kodeEvent || session.kodeEvent);
+  var tasks = parseJuriTasks_(session.tugas);
+  if (!tasks.some(function (task) {
+    return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+  })) throw new Error('Akses ditolak.');
   var jenjang = String(payload.jenjang || '').trim();
   var noTampil = String(payload.noTampil || '').trim();
   var transactionId = String(payload.transaction_id || '').trim();
@@ -1693,10 +2453,10 @@ function handleSubmitJuriScores_(payload) {
     return jsonResponse_(false, null, 'Slot Juri pada sesi tidak valid.');
   }
   if (session.jenjangTugas !== jenjang) {
-    return jsonResponse_(false, null, 'Juri hanya berwenang mengisi jenjang ' + session.jenjangTugas + '.');
+    throw new Error('Akses ditolak.');
   }
   var assignedAspects = parseAspekTugas_(session.aspekTugas);
-  if (!assignedAspects.length) throw new Error('Akun Juri belum memiliki aspek tugas.');
+  if (!assignedAspects.length) throw new Error('Akses ditolak.');
   var assignedAspectMap = Object.create(null);
   assignedAspects.forEach(function (code) { assignedAspectMap[code] = true; });
   var lockKey = juriSubmissionLockKey_(jenjang, noTampil, juriSlot);
@@ -1720,7 +2480,8 @@ function handleSubmitJuriScores_(payload) {
         throw new Error('Penilaian sudah divalidasi/dikunci. Hubungi Super Admin untuk revisi.');
       }
       var priorLock = getJuriSubmissionState_(opened.ss, lockKey);
-      if (priorLock && priorLock.action === 'KIRIM_NILAI_JURI') {
+      if (priorLock && priorLock.action === 'KIRIM_NILAI_JURI' &&
+          String(priorLock.username || '').toLowerCase() !== String(session.username || '').toLowerCase()) {
         throw new Error('Tim ini sudah terkunci untuk slot Juri Anda. Hubungi Super Admin melalui Tab 4 bila perlu dibuka.');
       }
 
@@ -1753,10 +2514,14 @@ function handleSubmitJuriScores_(payload) {
           throw new Error('Butir "' + code + '" belum memiliki nilai.');
         }
         var score = Number(item.score);
-        if (!rubric) throw new Error('Butir "' + code + '" bukan bagian dari aspek tugas Anda.');
+        if (!rubric) throw new Error('Akses ditolak.');
         if (received[code]) throw new Error('Butir "' + code + '" dikirim lebih dari sekali.');
         if (!isFinite(score) || score < 0 || !isFinite(rubric.maxScore) || score > rubric.maxScore) {
           throw new Error('Nilai butir "' + rubric.name + '" harus antara 0 sampai ' + rubric.maxScore + '.');
+        }
+        if (rubric.aspectType === 'TOMBOL' && rubric.choices.length &&
+            score !== 0 && !rubric.choices.some(function (value) { return Number(value) === score; })) {
+          throw new Error('Nilai ' + score + ' tidak tersedia pada pilihan butir "' + rubric.name + '".');
         }
         received[code] = true;
         return { code: code, score: score };
@@ -1778,6 +2543,15 @@ function handleSubmitJuriScores_(payload) {
         if (!row) throw new Error('Baris Sheet untuk butir "' + item.code + '" tidak ditemukan.');
         return { row: row, score: item.score };
       }).sort(function (a, b) { return a.row - b.row; });
+      var oldByCode = Object.create(null);
+      var codeColumn = teamSheet.headers.indexOf('Kode_Aba');
+      var currentRows = teamSheet.sheet.getLastRow() > 1
+        ? teamSheet.sheet.getRange(2, 1, teamSheet.sheet.getLastRow() - 1, teamSheet.headers.length).getValues()
+        : [];
+      currentRows.forEach(function (row) {
+        var code = codeColumn >= 0 ? String(row[codeColumn] || '').trim() : '';
+        if (code) oldByCode[code] = row[teamSheet.juriColumn - 1];
+      });
       var start = 0;
       while (start < writes.length) {
         var end = start + 1;
@@ -1792,7 +2566,10 @@ function handleSubmitJuriScores_(payload) {
         session.peran,
         'KIRIM_NILAI_JURI',
         'Simpan nilai tim ' + noTampil + ' jenjang ' + jenjang,
-        lockKey + '|' + transactionId
+        lockKey + '|' + transactionId + '|' + submittedScores.map(function (item) {
+          var oldValue = oldByCode[item.code];
+          return item.code + ':' + (oldValue == null || oldValue === '' ? '∅' : oldValue) + '->' + item.score;
+        }).join(',')
       );
       CacheService.getScriptCache().remove(softClaimCacheKey_(kodeEvent, jenjang, noTampil, juriSlot));
       invalidatePublicCache_(kodeEvent);
@@ -1952,12 +2729,16 @@ function handleSaveManualScores_(payload) {
   var noTampil = String(payload.noTampil || '').trim();
   var juriSlot = Number(payload.juriSlot);
   var aspectCode = String(payload.aspectCode || '').trim();
+  var aspectCodes = Array.isArray(payload.aspectCodes)
+    ? payload.aspectCodes.map(function (code) { return String(code || '').trim(); })
+      .filter(function (code, index, list) { return code && list.indexOf(code) === index; })
+    : (aspectCode ? [aspectCode] : []);
   var source = String(payload.source || 'MANUAL').trim().toUpperCase();
   var claimToken = String(payload.claimToken || '').trim();
   var alasan = String(payload.alasan || '').trim();
   if (!jenjang || !noTampil || !Number.isInteger(juriSlot) || juriSlot < 1 ||
-      !aspectCode || !claimToken || !Array.isArray(payload.scores) ||
-      ['MANUAL', 'OMR'].indexOf(source) === -1) {
+      !aspectCodes.length || !claimToken || !Array.isArray(payload.scores) ||
+      ['MANUAL', 'KERTAS', 'OMR'].indexOf(source) === -1) {
     return jsonResponse_(false, null, 'Data tim, slot Juri, aspek, claim, dan nilai wajib valid.');
   }
 
@@ -1967,7 +2748,6 @@ function handleSaveManualScores_(payload) {
       var overview = parseOverviewRaw_(opened.ss);
       assertActiveJenjang_(overview, jenjang);
       if (!getParticipant_(opened.ss, jenjang, noTampil)) throw new Error('Tim tidak ditemukan.');
-      if (juriSlot > juryCountForGrade_(overview, jenjang)) throw new Error('Slot Juri tidak tersedia untuk jenjang ini.');
       var claim = getActiveSoftClaim_(kodeEvent, jenjang, noTampil, juriSlot);
       if (!claim || claim.username !== session.username || claim.token !== claimToken) {
         throw new Error('Claim input berakhir atau telah berpindah ke pengguna lain. Ambil claim kembali.');
@@ -1980,13 +2760,21 @@ function handleSaveManualScores_(payload) {
       }
 
       var aspects = readTabRaw_(opened.ss.getSheetByName('Aspek_Penilaian')).rows;
-      var aspectExists = aspects.some(function (row) {
-        return String(row[0] || '').trim() === aspectCode &&
+      var selectedAspectRows = aspects.filter(function (row) {
+        return aspectCodes.indexOf(String(row[0] || '').trim()) !== -1 &&
           String(row[3] || '').trim() === jenjang;
       });
-      if (!aspectExists) throw new Error('Aspek tidak terdaftar untuk jenjang ini.');
+      if (selectedAspectRows.length !== aspectCodes.length) {
+        throw new Error('Satu atau lebih aspek tidak terdaftar untuk jenjang ini.');
+      }
+      if (selectedAspectRows.some(function (row) {
+        return juriSlot > Math.max(1,
+          Math.floor(Number(row[8]) || juryCountForGrade_(overview, jenjang)));
+      })) throw new Error('Slot Juri tidak tersedia untuk form ini.');
+      var selectedAspectMap = Object.create(null);
+      aspectCodes.forEach(function (code) { selectedAspectMap[code] = true; });
       var rubric = getRubricRowsForJuri_(opened.ss, jenjang).filter(function (item) {
-        return item.aspectCode === aspectCode;
+        return selectedAspectMap[item.aspectCode];
       });
       if (!rubric.length || payload.scores.length !== rubric.length) {
         throw new Error('Jumlah nilai harus sama dengan jumlah butir pada aspek terpilih.');
@@ -2001,6 +2789,10 @@ function handleSaveManualScores_(payload) {
         if (!row || received[code]) throw new Error('Kode butir pada nilai ke-' + (index + 1) + ' tidak valid atau duplikat.');
         if (!isFinite(score) || score < 0 || !isFinite(row.maxScore) || score > row.maxScore) {
           throw new Error('Nilai "' + row.name + '" harus antara 0 sampai ' + row.maxScore + '.');
+        }
+        if (row.aspectType === 'TOMBOL' && row.choices.length &&
+            score !== 0 && !row.choices.some(function (value) { return Number(value) === score; })) {
+          throw new Error('Nilai ' + score + ' tidak tersedia pada pilihan butir "' + row.name + '".');
         }
         received[code] = true;
         return { code: code, score: score, name: row.name };
@@ -2018,32 +2810,132 @@ function handleSaveManualScores_(payload) {
       });
       writeJuriSlotScores_(opened.ss, overview, jenjang, noTampil, juriSlot, scores);
       var detail = scores.map(function (item) {
-        return item.code + ':' + String(oldByCode[item.code] || '') + '->' + item.score;
+        var oldValue = oldByCode[item.code];
+        return item.code + ':' + (oldValue == null || oldValue === '' ? '' : oldValue) + '->' + item.score;
       }).join('|');
       var isRevision = teamFinalized || eventValidated;
       appendAuditRow_(
         opened.ss,
         session.username,
         session.peran,
-        isRevision ? 'REVISI_NILAI_RESMI' : (source === 'OMR' ? 'INPUT_NILAI_OMR' : 'INPUT_NILAI_MANUAL'),
+        isRevision ? 'REVISI_NILAI_RESMI' : (source === 'OMR'
+          ? 'INPUT_NILAI_OMR' : (source === 'KERTAS' ? 'INPUT_NILAI_KERTAS' : 'INPUT_NILAI_MANUAL')),
         alasan,
-        finalTeamLockKey_(jenjang, noTampil) + '|J' + juriSlot + '|SUMBER=' + source + '|' + detail
+        finalTeamLockKey_(jenjang, noTampil) + '|J' + juriSlot + '|SUMBER=' + source +
+          '|FORM=' + aspectCodes.join(',') + '|' + detail
       );
       CacheService.getScriptCache().remove(softClaimCacheKey_(kodeEvent, jenjang, noTampil, juriSlot));
       invalidatePublicCache_(kodeEvent);
-      return { kodeEvent: kodeEvent, jenjang: jenjang, noTampil: noTampil, juriSlot: juriSlot, jumlahButir: scores.length, revised: isRevision };
+      return {
+        kodeEvent: kodeEvent, jenjang: jenjang, noTampil: noTampil,
+        juriSlot: juriSlot, aspectCodes: aspectCodes, jumlahButir: scores.length, revised: isRevision
+      };
     });
   });
   return jsonResponse_(true, result, null);
 }
 
 function timerConfig_(ss, overview) {
-  var row = readTabRaw_(ss.getSheetByName('Waktu_Penalti')).rows.filter(function (item) {
-    return String(item[0] || '').trim() === '__KONFIGURASI_WAKTU__';
-  })[0];
+  var tab = readTabRaw_(ss.getSheetByName('Waktu_Penalti'));
+  var columns = Object.create(null);
+  tab.headers.forEach(function (name, index) {
+    var key = timerHeaderKey_(name);
+    if (key && columns[key] === undefined) columns[key] = index;
+  });
+  var getIndex = function (name, fallback) {
+    var index = columns[timerHeaderKey_(name)];
+    return index === undefined ? fallback : index;
+  };
+  var codeIndex = getIndex('Kode_Penalti', 0);
+  var row = tab.rows.filter(function (item) {
+    return String(item[codeIndex] || '').trim() === '__KONFIGURASI_WAKTU__';
+  })[0] || [];
+  var cell = function (name, fallback) {
+    var index = getIndex(name, fallback);
+    return row[index] === undefined ? '' : row[index];
+  };
+  var minimum = cell('Batas_Minimum_Detik', -1);
+  var minimumValue = cell('Nilai_Bawah_Minimum', -1);
+  var penalties = tab.rows.filter(function (item) {
+    return String(item[codeIndex] || '').trim() &&
+      String(item[codeIndex] || '').trim() !== '__KONFIGURASI_WAKTU__';
+  }).map(function (item) {
+    return {
+      code: String(item[getIndex('Kode_Penalti', 0)] || '').trim(),
+      name: String(item[getIndex('Nama_Pelanggaran', 1)] || '').trim(),
+      type: String(item[getIndex('Jenis', 2)] || '').trim().toUpperCase(),
+      points: Math.max(0, Number(item[getIndex('Poin_Pengurang', 3)]) || 0),
+      unit: String(item[getIndex('Satuan', 6)] || 'KEJADIAN').trim().toUpperCase(),
+      disqualification: /^(TRUE|1|YA)$/i.test(String(item[getIndex('Diskualifikasi', 7)] || '')),
+      automaticFrom: String(item[getIndex('Otomatis_Dari', 8)] || '').trim().toLowerCase()
+    };
+  });
   return {
-    maxSeconds: Math.max(1, Number(row && row[4]) || Number(overview.Durasi_Target_Detik) || 480),
-    overtimeRate: Math.max(0, Number(row && row[3]) || 0)
+    maxSeconds: Math.max(1, Number(cell('Interval_Detik', 4)) || Number(overview.Durasi_Target_Detik) || 480),
+    overtimeRate: Math.max(0, Number(cell('Poin_Pengurang', 3)) || 0),
+    overtimeUnit: String(cell('Satuan', 6) || 'DETIK').toUpperCase(),
+    rounding: String(cell('Pembulatan', 10) || 'TEPAT').toUpperCase(),
+    timePenaltyRealm: String(cell('Ranah_Denda_Waktu', 9) || 'PERINGKAT').toUpperCase(),
+    minSeconds: minimum === '' || minimum == null || Number(minimum) <= 0 ? null : Number(minimum),
+    minimumRule: String(cell('Aturan_Bawah_Minimum', 12) || 'NONAKTIF').toUpperCase(),
+    minimumValue: minimumValue === '' || minimumValue == null ? null : Number(minimumValue),
+    penalties: penalties
+  };
+}
+
+function calculateEventPenalties_(input) {
+  var data = input || {};
+  var settings = data.time || {};
+  var duration = Math.max(0, Math.floor(Number(data.durationSeconds) || 0));
+  var maxSeconds = Math.max(1, Math.floor(Number(settings.maxSeconds) || 480));
+  var unitSeconds = String(settings.overtimeUnit || 'DETIK').toUpperCase() === 'MENIT' ? 60 : 1;
+  var rounding = String(settings.rounding || 'TEPAT').toUpperCase();
+  var rate = Math.max(0, Number(settings.overtimeRate) || 0);
+  var realm = String(settings.timePenaltyRealm || 'PERINGKAT').toUpperCase() === 'UMUM'
+    ? 'UMUM' : 'PERINGKAT';
+  var unitsFor = function (seconds) {
+    var units = seconds / unitSeconds;
+    return rounding === 'NAIK' ? Math.ceil(units) : units;
+  };
+  var totals = { PERINGKAT: 0, UMUM: 0 };
+  var overtime = unitsFor(Math.max(0, duration - maxSeconds)) * rate;
+  var missing = duration === 0 || settings.minSeconds == null || settings.minSeconds === ''
+    ? 0
+    : Math.max(0, Math.floor(Number(settings.minSeconds) || 0) - duration);
+  var belowMinimum = 0;
+  var scoreCaps = { PERINGKAT: null, UMUM: null };
+  var disqualified = false;
+  totals[realm] += overtime;
+  if (missing > 0) {
+    var rule = String(settings.minimumRule || 'NONAKTIF').toUpperCase();
+    if (rule === 'POTONG_TETAP') belowMinimum = Math.max(0, Number(settings.minimumValue) || 0);
+    if (rule === 'POTONG_PER_SATUAN') belowMinimum = unitsFor(missing) * rate;
+    if (rule === 'BATAS_NILAI') scoreCaps[realm] = Math.max(0, Number(settings.minimumValue) || 0);
+    totals[realm] += belowMinimum;
+  }
+  var quantities = data.quantities || {};
+  (Array.isArray(data.penalties) ? data.penalties : []).forEach(function (penalty) {
+    if (!penalty || penalty.automaticFrom === 'stopwatch') return;
+    var quantity = Math.max(0, Number(quantities[penalty.code]) || 0);
+    if (quantity <= 0) return;
+    if (penalty.disqualification) {
+      disqualified = true;
+      return;
+    }
+    var penaltyRealm = String(penalty.type || '').toUpperCase() === 'UMUM'
+      ? 'UMUM' : 'PERINGKAT';
+    totals[penaltyRealm] += quantity * Math.max(0, Number(penalty.points) || 0);
+  });
+  totals.PERINGKAT = Math.round(totals.PERINGKAT * 100) / 100;
+  totals.UMUM = Math.round(totals.UMUM * 100) / 100;
+  return {
+    peringkat: totals.PERINGKAT,
+    umum: totals.UMUM,
+    overtime: Math.round(overtime * 100) / 100,
+    belowMinimum: Math.round(belowMinimum * 100) / 100,
+    scoreCaps: scoreCaps,
+    disqualified: disqualified,
+    timePenaltyRealm: realm
   };
 }
 
@@ -2052,10 +2944,7 @@ function timerHeaderKey_(value) {
 }
 
 function ensureTimerPenaltyColumns_(sheet) {
-  var required = [
-    'No_Tampil', 'Nama_Tim', 'Jenjang', 'Waktu_Mulai', 'Waktu_Selesai',
-    'Durasi_Detik', 'Penalti_Poin', 'Status', 'Penalti_Peringkat', 'Penalti_Umum'
-  ];
+  var required = TIMER_LAPANGAN_HEADERS;
   var width = sheet.getLastColumn();
   var headers = width
     ? sheet.getRange(1, 1, 1, width).getValues()[0].map(function (value) {
@@ -2086,28 +2975,63 @@ function ensureTimerPenaltyColumns_(sheet) {
 }
 
 function handleSaveTimerLapangan_(payload) {
-  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA']);
+  var session = requireAuth_(payload, ['SUPERADMIN', 'PENYELENGGARA', 'JURI', 'STOPWATCH']);
   var kodeEvent = assertEventScope_(session, payload.kodeEvent || session.kodeEvent);
   var jenjang = String(payload.jenjang || '').trim();
   var noTampil = String(payload.noTampil || '').trim();
-  var status = String(payload.status || '').trim().toUpperCase();
+  var tasks = parseJuriTasks_(session.tugas);
+  var isPenaltyJudge = session.peran === 'JURI' && tasks.indexOf('PENGURANGAN') !== -1;
+  var isStopwatch = session.peran === 'STOPWATCH';
+  var penaltyOnly = payload.penaltyOnly === true;
+  if (payload.clientRole === 'JURI' &&
+      (session.peran !== 'JURI' ||
+       String(payload.clientUsername || '').toLowerCase() !== String(session.username || '').toLowerCase())) {
+    throw new Error('Akses ditolak.');
+  }
+  if (payload.clientRole === 'STOPWATCH' &&
+      (session.peran !== 'STOPWATCH' ||
+       String(payload.clientUsername || '').toLowerCase() !== String(session.username || '').toLowerCase())) {
+    throw new Error('Akses ditolak.');
+  }
+  if (session.peran === 'JURI' && !isPenaltyJudge) throw new Error('Akses ditolak.');
+  if (isStopwatch && penaltyOnly) throw new Error('Akses ditolak.');
+  if (isPenaltyJudge && (payload.status || payload.waktuMulai || payload.waktuSelesai)) {
+    throw new Error('Akses ditolak.');
+  }
+  var status = isPenaltyJudge ? '' : String(payload.status || '').trim().toUpperCase();
   var startAt = String(payload.waktuMulai || '').trim();
   var stopAt = String(payload.waktuSelesai || '').trim();
+  var hasPenaltyDetails = Array.isArray(payload.penaltiManual);
+  var hasRankPenalty = payload.penaltiPeringkatManual != null;
+  var hasGeneralPenalty = !hasPenaltyDetails &&
+    (payload.penaltiUmumManual != null || payload.penaltiManual != null);
   var manualPenaltyPeringkat = Number(payload.penaltiPeringkatManual == null ? 0 : payload.penaltiPeringkatManual);
   var manualPenaltyUmum = Number(payload.penaltiUmumManual == null
-    ? (payload.penaltiManual == null ? 0 : payload.penaltiManual)
+    ? (!hasPenaltyDetails && payload.penaltiManual != null ? payload.penaltiManual : 0)
     : payload.penaltiUmumManual);
   var alasan = String(payload.alasan || '').trim();
-  if (!jenjang || !noTampil || ['BELUM', 'BERJALAN', 'SELESAI', 'DQ'].indexOf(status) === -1 ||
-      !isFinite(manualPenaltyPeringkat) || manualPenaltyPeringkat < 0 ||
-      !isFinite(manualPenaltyUmum) || manualPenaltyUmum < 0) {
+  if (!jenjang || !noTampil || (!isPenaltyJudge &&
+      ['BELUM', 'BERJALAN', 'SELESAI', 'DQ'].indexOf(status) === -1) ||
+      (hasRankPenalty && (!isFinite(manualPenaltyPeringkat) || manualPenaltyPeringkat < 0)) ||
+      (hasGeneralPenalty && (!isFinite(manualPenaltyUmum) || manualPenaltyUmum < 0))) {
     return jsonResponse_(false, null, 'Status timer dan data penalti tidak valid.');
   }
   var startMs = startAt ? Date.parse(startAt) : NaN;
   var stopMs = stopAt ? Date.parse(stopAt) : NaN;
-  if ((startAt && !isFinite(startMs)) || (stopAt && !isFinite(stopMs)) ||
+  var submittedDuration = Number(payload.durasiDetik);
+  var submittedDurationMs = Number(payload.durasiMilidetik);
+  if (isStopwatch &&
+      (status !== 'SELESAI' || !startAt || !stopAt || !isFinite(startMs) || !isFinite(stopMs) ||
+       stopMs < startMs || !isFinite(submittedDuration) || submittedDuration < 0 ||
+       Math.floor(submittedDuration) !== Math.floor((stopMs - startMs) / 1000) ||
+       !isFinite(submittedDurationMs) || submittedDurationMs < 0 ||
+       Math.floor(submittedDurationMs) !== stopMs - startMs)) {
+    return jsonResponse_(false, null, 'Data waktu stopwatch tidak valid.');
+  }
+  if (!isPenaltyJudge && !isStopwatch &&
+      ((startAt && !isFinite(startMs)) || (stopAt && !isFinite(stopMs)) ||
       (status === 'BERJALAN' && !isFinite(startMs)) ||
-      (status === 'SELESAI' && (!isFinite(startMs) || !isFinite(stopMs) || stopMs < startMs))) {
+      (status === 'SELESAI' && (!isFinite(startMs) || !isFinite(stopMs) || stopMs < startMs)))) {
     return jsonResponse_(false, null, 'Waktu mulai/selesai timer tidak valid.');
   }
 
@@ -2118,18 +3042,6 @@ function handleSaveTimerLapangan_(payload) {
       assertActiveJenjang_(overview, jenjang);
       var participant = getParticipant_(opened.ss, jenjang, noTampil);
       if (!participant) throw new Error('Tim tidak ditemukan.');
-      var isFinal = isTeamFinalized_(opened.ss, jenjang, noTampil) || isEventValidated_(overview);
-      if (isFinal && (session.peran !== 'SUPERADMIN' || !alasan)) {
-        throw new Error('Tim terkunci. Perubahan timer hanya oleh Super Admin dengan alasan revisi.');
-      }
-      var duration = status === 'SELESAI' || status === 'DQ'
-        ? (isFinite(startMs) && isFinite(stopMs) ? Math.floor((stopMs - startMs) / 1000) : 0)
-        : 0;
-      var config = timerConfig_(opened.ss, overview);
-      var overtimePenalty = Math.max(0, duration - config.maxSeconds) * config.overtimeRate;
-      var totalPenaltyPeringkat = manualPenaltyPeringkat;
-      var totalPenaltyUmum = manualPenaltyUmum + overtimePenalty;
-      var totalPenalty = totalPenaltyPeringkat + totalPenaltyUmum;
       var sheet = opened.ss.getSheetByName('Timer_Lapangan');
       if (!sheet) throw new Error('Tab Timer_Lapangan tidak ditemukan.');
       var timerHeader = ensureTimerPenaltyColumns_(sheet);
@@ -2146,26 +3058,166 @@ function handleSaveTimerLapangan_(payload) {
       if (targetRow) {
         values = sheet.getRange(targetRow, 1, 1, timerHeader.width).getValues()[0];
       }
+      var indexOf = function (name) { return timerHeader.columns[timerHeaderKey_(name)]; };
+      var old = {
+        start: values[indexOf('Waktu_Mulai')] || '',
+        stop: values[indexOf('Waktu_Selesai')] || '',
+        duration: Number(values[indexOf('Durasi_Detik')]) || 0,
+        durationMs: Number(values[indexOf('Durasi_Milidetik')]) ||
+          (Number(values[indexOf('Durasi_Detik')]) || 0) * 1000,
+        status: String(values[indexOf('Status')] || 'BELUM').trim().toUpperCase(),
+        rankPenalty: Number(values[indexOf('Penalti_Peringkat')]) || 0,
+        generalPenalty: Number(values[indexOf('Penalti_Umum')]) || 0,
+        manualJson: String(values[indexOf('Penalti_Manual_JSON')] || ''),
+        rankCap: values[indexOf('Batas_Nilai_Peringkat')] || '',
+        generalCap: values[indexOf('Batas_Nilai_Umum')] || ''
+      };
+      var isFinal = isTeamFinalized_(opened.ss, jenjang, noTampil) || isEventValidated_(overview);
+      if (isFinal && (session.peran !== 'SUPERADMIN' || !alasan)) {
+        throw new Error('Akses ditolak.');
+      }
+      if (isStopwatch) {
+        if (payload.penaltiPeringkatManual != null || payload.penaltiUmumManual != null ||
+            payload.penaltiManual != null || isFinal || status !== 'SELESAI' ||
+            old.status === 'SELESAI' || old.status === 'DQ') throw new Error('Akses ditolak.');
+        startMs = startAt ? Date.parse(startAt) : NaN;
+        stopMs = stopAt ? Date.parse(stopAt) : NaN;
+      }
+      var timerChanged = status !== old.status ||
+        String(startAt || '') !== String(old.start || '') ||
+        String(stopAt || '') !== String(old.stop || '');
+      if (!isStopwatch && !isPenaltyJudge &&
+          (old.status === 'SELESAI' || old.status === 'DQ') &&
+          timerChanged && !alasan) {
+        throw new Error('Alasan koreksi waktu wajib diisi.');
+      }
+      if (isPenaltyJudge && isFinal) throw new Error('Akses ditolak.');
+      var resultingStatus = isPenaltyJudge ? old.status : status;
+      var duration = isPenaltyJudge ? old.duration :
+        (status === 'SELESAI' || status === 'DQ'
+          ? (isFinite(startMs) && isFinite(stopMs) ? Math.floor((stopMs - startMs) / 1000) : 0)
+          : 0);
+      var durationMs = isPenaltyJudge ? old.durationMs :
+        (status === 'SELESAI' || status === 'DQ'
+          ? (isFinite(startMs) && isFinite(stopMs) ? Math.max(0, stopMs - startMs) : 0)
+          : 0);
+      var config = timerConfig_(opened.ss, overview);
+      var penaltyQuantities = Object.create(null);
+      var storedPenaltyRecord = { counts: Object.create(null), legacy: null };
+      if (old.manualJson) {
+        try {
+          var parsedPenaltyRecord = JSON.parse(old.manualJson);
+          if (parsedPenaltyRecord && parsedPenaltyRecord.counts) {
+            storedPenaltyRecord = parsedPenaltyRecord;
+          } else if (parsedPenaltyRecord && typeof parsedPenaltyRecord === 'object') {
+            storedPenaltyRecord.counts = parsedPenaltyRecord;
+          }
+        } catch (error) {
+          throw new Error('Data rincian penalti tersimpan tidak valid.');
+        }
+      }
+      if (hasPenaltyDetails) {
+        var seenPenaltyCodes = Object.create(null);
+        payload.penaltiManual.forEach(function (item, index) {
+          if (!item || typeof item !== 'object') throw new Error('Jumlah penalti baris ' + (index + 1) + ' tidak valid.');
+          var code = String(item.code || '').trim();
+          var quantity = Number(item.quantity);
+          var setting = config.penalties.filter(function (candidate) {
+            return candidate.code === code && candidate.automaticFrom !== 'stopwatch';
+          })[0];
+          if (!setting || seenPenaltyCodes[code] || !isFinite(quantity) ||
+              quantity < 0 || !Number.isInteger(quantity)) {
+            throw new Error('Jumlah penalti manual tidak valid atau kode tidak terdaftar.');
+          }
+          seenPenaltyCodes[code] = true;
+          penaltyQuantities[code] = quantity;
+        });
+      } else {
+        penaltyQuantities = hasRankPenalty || hasGeneralPenalty
+          ? Object.create(null)
+          : (storedPenaltyRecord.counts || Object.create(null));
+      }
+      var penaltyResult = calculateEventPenalties_({
+        durationSeconds: duration,
+        time: config,
+        penalties: config.penalties,
+        quantities: penaltyQuantities
+      });
+      var oldPenaltyResult = calculateEventPenalties_({
+        durationSeconds: old.duration,
+        time: config,
+        penalties: config.penalties,
+        quantities: storedPenaltyRecord.counts || Object.create(null)
+      });
+      var legacyPenalty = storedPenaltyRecord.legacy &&
+        typeof storedPenaltyRecord.legacy === 'object'
+        ? {
+          PERINGKAT: Math.max(0, Number(storedPenaltyRecord.legacy.PERINGKAT) || 0),
+          UMUM: Math.max(0, Number(storedPenaltyRecord.legacy.UMUM) || 0)
+        }
+        : {
+          PERINGKAT: Math.max(0, old.rankPenalty - oldPenaltyResult.peringkat),
+          UMUM: Math.max(0, old.generalPenalty - oldPenaltyResult.umum)
+        };
+      if (hasRankPenalty) legacyPenalty.PERINGKAT = manualPenaltyPeringkat;
+      if (hasGeneralPenalty) legacyPenalty.UMUM = manualPenaltyUmum;
+      if (!hasPenaltyDetails && !old.manualJson && !hasRankPenalty && !hasGeneralPenalty) {
+        legacyPenalty.PERINGKAT = Math.max(0, old.rankPenalty - oldPenaltyResult.peringkat);
+        legacyPenalty.UMUM = Math.max(0, old.generalPenalty - oldPenaltyResult.umum);
+      }
+      var totalPenaltyPeringkat = penaltyResult.peringkat;
+      var totalPenaltyUmum = penaltyResult.umum;
+      totalPenaltyPeringkat += legacyPenalty.PERINGKAT;
+      totalPenaltyUmum += legacyPenalty.UMUM;
+      totalPenaltyPeringkat = Math.round(totalPenaltyPeringkat * 100) / 100;
+      totalPenaltyUmum = Math.round(totalPenaltyUmum * 100) / 100;
+      resultingStatus = penaltyResult.disqualified ? 'DQ' : resultingStatus;
+      var totalPenalty = totalPenaltyPeringkat + totalPenaltyUmum;
       values[timerHeader.columns[timerHeaderKey_('No_Tampil')]] = noTampil;
       values[timerHeader.columns[timerHeaderKey_('Nama_Tim')]] = safeSheetText_(name);
       values[timerHeader.columns[timerHeaderKey_('Jenjang')]] = jenjang;
-      values[timerHeader.columns[timerHeaderKey_('Waktu_Mulai')]] = startAt;
-      values[timerHeader.columns[timerHeaderKey_('Waktu_Selesai')]] = stopAt;
+      if (!isPenaltyJudge) {
+        values[indexOf('Waktu_Mulai')] = startAt;
+        values[indexOf('Waktu_Selesai')] = stopAt;
+      }
       values[timerHeader.columns[timerHeaderKey_('Durasi_Detik')]] = duration;
+      values[indexOf('Durasi_Milidetik')] = durationMs;
       values[timerHeader.columns[timerHeaderKey_('Penalti_Poin')]] = totalPenalty;
-      values[timerHeader.columns[timerHeaderKey_('Status')]] = status;
+      values[timerHeader.columns[timerHeaderKey_('Status')]] = resultingStatus;
       values[timerHeader.columns[timerHeaderKey_('Penalti_Peringkat')]] = totalPenaltyPeringkat;
       values[timerHeader.columns[timerHeaderKey_('Penalti_Umum')]] = totalPenaltyUmum;
+      values[indexOf('Penalti_Manual_JSON')] = JSON.stringify({
+        counts: penaltyQuantities,
+        legacy: legacyPenalty
+      });
+      values[indexOf('Batas_Nilai_Peringkat')] = penaltyResult.scoreCaps.PERINGKAT == null
+        ? '' : penaltyResult.scoreCaps.PERINGKAT;
+      values[indexOf('Batas_Nilai_Umum')] = penaltyResult.scoreCaps.UMUM == null
+        ? '' : penaltyResult.scoreCaps.UMUM;
       var writeRow = targetRow || sheet.getLastRow() + 1;
       sheet.getRange(writeRow, 1, 1, timerHeader.width).setValues([values]);
       appendAuditRow_(
         opened.ss,
         session.username,
         session.peran,
-        isFinal ? 'REVISI_TIMER_LAPANGAN' : 'SIMPAN_TIMER_LAPANGAN',
+        isPenaltyJudge ? 'SIMPAN_PENALTI_JURI'
+          : (penaltyOnly ? 'SIMPAN_PENALTI_MANUAL'
+          : (isFinal || ((old.status === 'SELESAI' || old.status === 'DQ') && timerChanged)
+            ? 'REVISI_TIMER_LAPANGAN' : 'SIMPAN_TIMER_LAPANGAN')),
         alasan,
-        noTampil + '|' + jenjang + '|durasi=' + duration + '|penalti_peringkat=' + manualPenaltyPeringkat +
-          '|penalti_umum_manual=' + manualPenaltyUmum + '|penalti_waktu=' + overtimePenalty + '|status=' + status
+        noTampil + '|' + jenjang + '|mulai=' + old.start + '->' + startAt +
+          '|selesai=' + old.stop + '->' + stopAt +
+          '|durasi=' + old.duration + '->' + duration +
+          '|durasi_ms=' + old.durationMs + '->' + durationMs +
+          '|penalti_peringkat=' + old.rankPenalty + '->' + totalPenaltyPeringkat +
+          '|penalti_umum=' + old.generalPenalty + '->' + totalPenaltyUmum +
+          '|rincian=' + old.manualJson + '->' + JSON.stringify({
+            counts: penaltyQuantities, legacy: legacyPenalty
+          }) +
+          '|batas_nilai=' + old.rankCap + '/' + old.generalCap + '->' +
+          String(penaltyResult.scoreCaps.PERINGKAT == null ? '' : penaltyResult.scoreCaps.PERINGKAT) + '/' +
+          String(penaltyResult.scoreCaps.UMUM == null ? '' : penaltyResult.scoreCaps.UMUM) +
+          '|status=' + old.status + '->' + resultingStatus
       );
       invalidatePublicCache_(kodeEvent);
       return {
@@ -2175,7 +3227,7 @@ function handleSaveTimerLapangan_(payload) {
         penaltiPoin: totalPenalty,
         penaltiPeringkat: totalPenaltyPeringkat,
         penaltiUmum: totalPenaltyUmum,
-        status: status
+        status: resultingStatus
       };
     });
   });
@@ -2223,6 +3275,16 @@ function handleSetScoringMethod_(payload) {
 function teamScoresComplete_(ss, overview, jenjang, noTampil) {
   var rubric = getRubricRowsForJuri_(ss, jenjang);
   if (!rubric.length) return false;
+  var juryCountByAspect = Object.create(null);
+  var aspectRows = readTabRaw_(ss.getSheetByName('Aspek_Penilaian')).rows;
+  aspectRows.forEach(function (row) {
+    if (String(row[3] || '').trim() !== jenjang) return;
+    var code = String(row[0] || '').trim();
+    if (code) {
+      juryCountByAspect[code] = Math.max(1,
+        Math.floor(Number(row[8]) || juryCountForGrade_(overview, jenjang)));
+    }
+  });
   var timerRows = readTabRaw_(ss.getSheetByName('Timer_Lapangan')).rows;
   var dq = timerRows.some(function (row) {
     return String(row[0] || '').trim() === noTampil &&
@@ -2238,11 +3300,12 @@ function teamScoresComplete_(ss, overview, jenjang, noTampil) {
     var code = codeIndex >= 0 ? String(row[codeIndex] || '').trim() : '';
     if (code) rowByCode[code] = row;
   });
-  var juryCount = juryCountForGrade_(overview, jenjang);
-  for (var slot = 1; slot <= juryCount; slot++) {
-    var colIndex = tab.headers.indexOf('J' + slot);
-    if (colIndex < 0) return false;
-    for (var i = 0; i < rubric.length; i++) {
+  for (var i = 0; i < rubric.length; i++) {
+    var juryCount = juryCountByAspect[rubric[i].aspectCode] ||
+      juryCountForGrade_(overview, jenjang);
+    for (var slot = 1; slot <= juryCount; slot++) {
+      var colIndex = tab.headers.indexOf('J' + slot);
+      if (colIndex < 0) return false;
       var row = rowByCode[rubric[i].code];
       var score = Number(row && row[colIndex]);
       if (!row || row[colIndex] === '' || !isFinite(score) || score < 0 || score > rubric[i].maxScore) {
@@ -2349,7 +3412,7 @@ function handleSetBlock_(payload) {
         return ['Penyelenggara_Username', 'Penyelenggara_Nama', 'Penyelenggara_PIN_Hash', 'Akun_Penyelenggara_JSON']
           .indexOf(String(row[0] || '').trim()) !== -1;
       })) {
-        throw new Error('Gunakan aksi manajemen akun Penyelenggara untuk mengubah akun.');
+        throw new Error('Akun Penyelenggara kini dikelola secara global oleh Super Admin.');
       }
       if (tabName === 'Audit_Log') {
         throw new Error('Tab Audit_Log hanya boleh ditulis melalui sistem audit.');
@@ -2568,6 +3631,67 @@ function writeTableBlock_(sheet, headers, rows) {
   }
 }
 
+function ensureScoringHeaders_(sheet, requiredHeaders) {
+  var headers = readTabRaw_(sheet).headers;
+  var map = Object.create(null);
+  headers.forEach(function (value, index) {
+    var key = String(value || '').trim().toLowerCase();
+    if (key) map[key] = index;
+  });
+  var missing = requiredHeaders.filter(function (name) {
+    return map[name.toLowerCase()] === undefined;
+  });
+  if (missing.length) {
+    sheet.getRange(1, headers.length + 1, 1, missing.length).setValues([missing]);
+    missing.forEach(function (name, index) {
+      map[name.toLowerCase()] = headers.length + index;
+    });
+    headers = headers.concat(missing);
+  }
+  return { headers: headers, columns: map };
+}
+
+function scoringRowFromObject_(headers, values) {
+  var row = [];
+  headers.forEach(function (header) {
+    var key = String(header || '').trim();
+    row.push(Object.prototype.hasOwnProperty.call(values, key) ? values[key] : '');
+  });
+  return row;
+}
+
+function scoringObjectFromRow_(headers, row) {
+  var values = {};
+  headers.forEach(function (header, index) {
+    var key = String(header || '').trim();
+    if (key) values[key] = row[index] === undefined ? '' : row[index];
+  });
+  return values;
+}
+
+function replaceScoringRowsForGrade_(sheet, requiredHeaders, jenjang, replacementRows) {
+  var header = ensureScoringHeaders_(sheet, requiredHeaders);
+  var current = readTabRaw_(sheet);
+  var gradeIndex = header.columns.jenjang;
+  var preserved = current.rows.filter(function (row) {
+    return String(row[gradeIndex] || '').trim() !== jenjang && participantHasData_(row);
+  }).map(function (row) {
+    var copy = row.slice(0, header.headers.length);
+    while (copy.length < header.headers.length) copy.push('');
+    return copy;
+  });
+  var rows = preserved.concat(replacementRows.map(function (row) {
+    return scoringRowFromObject_(header.headers, row);
+  }));
+  var block = [header.headers].concat(rows);
+  var oldLastRow = sheet.getLastRow();
+  sheet.getRange(1, 1, block.length, header.headers.length).setValues(block);
+  if (oldLastRow > block.length) {
+    sheet.getRange(block.length + 1, 1, oldLastRow - block.length, header.headers.length).clearContent();
+  }
+  return header;
+}
+
 function registerUniqueUsername_(used, username, label) {
   var key = String(username || '').trim().toLowerCase();
   if (!key) throw new Error('Username ' + (label || '') + ' wajib diisi.');
@@ -2617,12 +3741,13 @@ function handleSaveParticipants_(payload) {
       assertActiveJenjang_(overview, jenjang);
       var sheet = opened.ss.getSheetByName('Peserta');
       if (!sheet) throw new Error('Tab Peserta tidak ditemukan.');
+      ensureEventRoleColumns_(opened.ss);
       var current = readTabRaw_(sheet).rows;
       var kept = current.filter(function (row) {
         return String(row[1] || '').trim() !== jenjang && participantHasData_(row);
       }).map(function (row) {
-        var copy = row.slice(0, 7);
-        while (copy.length < 7) copy.push('');
+        var copy = row.slice(0, EVENT_PARTICIPANT_HEADERS.length);
+        while (copy.length < EVENT_PARTICIPANT_HEADERS.length) copy.push('');
         return copy;
       });
 
@@ -2647,11 +3772,12 @@ function handleSaveParticipants_(payload) {
           namaSekolah,
           safeSheetText_(item.namaPelatih),
           safeSheetText_(item.waPelatih),
-          String(item.status || 'Terdaftar').trim()
+          String(item.status || 'Terdaftar').trim(),
+          safeSheetText_(item.regu)
         ];
       });
 
-      writeTableBlock_(sheet, ['No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Nama_Pelatih', 'WA_Pelatih', 'Status'], kept.concat(rows));
+      writeTableBlock_(sheet, EVENT_PARTICIPANT_HEADERS, kept.concat(rows));
       appendAuditRow_(
         opened.ss,
         session.username,
@@ -2681,12 +3807,13 @@ function handleDrawParticipants_(payload) {
       assertActiveJenjang_(overview, jenjang);
       var sheet = opened.ss.getSheetByName('Peserta');
       if (!sheet) throw new Error('Tab Peserta tidak ditemukan.');
+      ensureEventRoleColumns_(opened.ss);
       var current = readTabRaw_(sheet).rows;
       var entries = [];
       current.forEach(function (row, index) {
         if (String(row[1] || '').trim() !== jenjang || !participantHasData_(row)) return;
-        var copy = row.slice(0, 7);
-        while (copy.length < 7) copy.push('');
+        var copy = row.slice(0, EVENT_PARTICIPANT_HEADERS.length);
+        while (copy.length < EVENT_PARTICIPANT_HEADERS.length) copy.push('');
         entries.push({ index: index, row: copy });
       });
       if (!entries.length) throw new Error('Belum ada peserta pada jenjang ' + jenjang + ' untuk diacak.');
@@ -2700,8 +3827,8 @@ function handleDrawParticipants_(payload) {
       }
 
       var output = current.map(function (row) {
-        var copy = row.slice(0, 7);
-        while (copy.length < 7) copy.push('');
+        var copy = row.slice(0, EVENT_PARTICIPANT_HEADERS.length);
+        while (copy.length < EVENT_PARTICIPANT_HEADERS.length) copy.push('');
         return copy;
       });
       var detail = [];
@@ -2712,7 +3839,7 @@ function handleDrawParticipants_(payload) {
         detail.push(String(drawn[2] || drawn[3] || 'Peserta') + ' = ' + drawn[0]);
       });
       var otherRows = output.filter(function (row) { return participantHasData_(row); });
-      writeTableBlock_(sheet, ['No_Tampil', 'Jenjang', 'Nama_Tim', 'Asal_Sekolah', 'Nama_Pelatih', 'WA_Pelatih', 'Status'], otherRows);
+      writeTableBlock_(sheet, EVENT_PARTICIPANT_HEADERS, otherRows);
       appendAuditRow_(
         opened.ss,
         session.username,
@@ -2729,74 +3856,93 @@ function handleDrawParticipants_(payload) {
 }
 
 function handleSaveOrganizerAccounts_(payload) {
-  var session = requireAuth_(payload, ['SUPERADMIN']);
-  var kodeEvent = assertEventScope_(session, payload.kodeEvent || session.kodeEvent);
-  if (!Array.isArray(payload.accounts) || !payload.accounts.length) {
-    return jsonResponse_(false, null, 'Minimal satu akun Penyelenggara wajib tersedia.');
+  requireAuth_(payload, ['SUPERADMIN']);
+  if (!Array.isArray(payload.accounts)) {
+    return jsonResponse_(false, null, 'Daftar akun Penyelenggara harus berupa array.');
   }
 
   var result = withScriptLock_(function () {
     return withIdempotency_(payload, function () {
-      var opened = openEventSpreadsheet_(kodeEvent);
-      var overview = parseOverviewRaw_(opened.ss);
-      var existing = getOrganizerAccounts_(overview);
-      var existingByUsername = {};
-      existing.forEach(function (account) {
-        existingByUsername[account.username.toLowerCase()] = account;
-      });
-      var juriUsernames = {};
-      readTabRaw_(opened.ss.getSheetByName('Daftar_Juri')).rows.forEach(function (row) {
-        var username = String(row[2] || '').trim().toLowerCase();
-        if (username) juriUsernames[username] = true;
+      var masterSs = openMasterSpreadsheet_();
+      var sheet = ensureOrganizerAccountSheet_(masterSs);
+      var header = organizerHeaderMap_(sheet);
+      var currentRows = sheet.getDataRange().getValues();
+      var existingByUsername = Object.create(null);
+      currentRows.slice(1).forEach(function (row, index) {
+        var username = String(row[header.columns.username] || '').trim();
+        if (username) existingByUsername[username.toLowerCase()] = {
+          row: row,
+          rowIndex: index + 2,
+          username: username,
+          pinHash: String(row[header.columns.pin_hash] || '').trim()
+        };
       });
 
-      var used = {};
-      var primary = null;
-      var extras = [];
+      var master = openMasterSheet_();
+      var masterHeader = masterHeaderMap_(master);
+      var masterRows = master.getDataRange().getValues();
+      var juriUsernames = eventJuriUsernameSet_();
+      var ownerCounts = Object.create(null);
+      masterRows.slice(1).forEach(function (row) {
+        var owner = String(masterRowValue_(row, masterHeader.columns, 'Pemilik_Username') || '').trim().toLowerCase();
+        if (owner) ownerCounts[owner] = (ownerCounts[owner] || 0) + 1;
+      });
+
+      var submitted = Object.create(null);
+      var used = Object.create(null);
+      var output = [];
       payload.accounts.forEach(function (item) {
         if (!item || typeof item !== 'object') throw new Error('Data akun Penyelenggara tidak valid.');
         var username = String(item.username || '').trim();
         var nama = String(item.nama || '').trim();
         var oldUsername = String(item.oldUsername || '').trim().toLowerCase();
-        var oldAccount = existingByUsername[oldUsername || username.toLowerCase()];
+        var status = String(item.status || 'Aktif').trim();
         var pin = String(item.pin || '').trim();
-        var isPrimary = item.primary === true;
-        if (!nama) throw new Error('Nama akun Penyelenggara wajib diisi.');
+        if (!username || !nama) throw new Error('Username dan nama wajib diisi.');
+        if (status !== 'Aktif' && status !== 'Nonaktif') throw new Error('Status akun tidak valid.');
         registerUniqueUsername_(used, username, 'Penyelenggara');
-        if (juriUsernames[username.toLowerCase()]) {
-          throw new Error('Username "' + username + '" sudah digunakan oleh akun Juri pada event ini.');
+
+        var existing = existingByUsername[oldUsername || username.toLowerCase()];
+        if (juriUsernames[username.toLowerCase()] && !existing) {
+          throw new Error('Username "' + username + '" sudah dipakai akun Juri pada salah satu event.');
+        }
+        if (existing && existing.username.toLowerCase() !== username.toLowerCase()) {
+          throw new Error('Username akun yang sudah ada tidak dapat diubah.');
+        }
+        if (existing && ownerCounts[existing.username.toLowerCase()] && status !== 'Aktif') {
+          throw new Error('Akun pemilik event aktif tidak dapat dinonaktifkan.');
         }
         if (pin) assertValidPin_(pin, 'PIN Penyelenggara');
-        var pinHash = pin ? hashPin_(pin) : (oldAccount ? oldAccount.pinHash : '');
-        if (!pinHash) throw new Error('PIN 4–6 digit wajib diisi untuk akun baru: ' + username + '.');
+        var pinHash = pin ? hashPin_(pin) : (existing ? existing.pinHash : '');
+        if (!pinHash || !isStoredPinHash_(pinHash)) {
+          throw new Error('PIN 4–6 digit wajib diisi untuk akun baru atau akun tanpa hash valid.');
+        }
 
-        var account = { username: username, nama: nama, pinHash: pinHash };
-        if (isPrimary) {
-          if (primary) throw new Error('Hanya boleh ada satu akun Penyelenggara utama.');
-          primary = account;
-        } else {
-          extras.push(account);
+        var row = existing ? existing.row.slice() : Array(header.width).fill('');
+        row[header.columns.username] = username;
+        row[header.columns.nama] = nama;
+        row[header.columns.pin_hash] = pinHash;
+        row[header.columns.status] = status;
+        row[header.columns.dibuat] = existing
+          ? (existing.row[header.columns.dibuat] || new Date().toISOString())
+          : new Date().toISOString();
+        output.push(row);
+        submitted[username.toLowerCase()] = true;
+      });
+
+      Object.keys(existingByUsername).forEach(function (username) {
+        if (!submitted[username] && ownerCounts[username]) {
+          throw new Error('Akun "' + existingByUsername[username].username +
+            '" masih memiliki event dan tidak dapat dihapus.');
         }
       });
-      if (!primary) throw new Error('Akun Penyelenggara utama wajib tersedia.');
 
-      var overviewSheet = opened.ss.getSheetByName('Overview');
-      if (!overviewSheet) throw new Error('Tab Overview tidak ditemukan.');
-      upsertOverviewKeys_(overviewSheet, {
-        Penyelenggara_Username: primary.username,
-        Penyelenggara_Nama: primary.nama,
-        Penyelenggara_PIN_Hash: primary.pinHash,
-        Akun_Penyelenggara_JSON: JSON.stringify(extras)
-      });
-      appendAuditRow_(
-        opened.ss,
-        session.username,
-        session.peran,
-        'SIMPAN_AKUN_PENYELENGGARA',
-        'Perbarui akun Penyelenggara',
-        [primary].concat(extras).map(function (account) { return account.username; }).join(', ')
-      );
-      return { overview: sanitizeOverview_(parseOverviewRaw_(opened.ss)) };
+      var lastRow = sheet.getLastRow();
+      if (output.length) sheet.getRange(2, 1, output.length, header.width).setValues(output);
+      if (lastRow > output.length + 1) {
+        sheet.getRange(output.length + 2, 1, lastRow - output.length - 1, header.width).clearContent();
+      }
+      return { accounts: organizerAccountsForAdmin_() };
     });
   });
   return jsonResponse_(true, result, null);
@@ -2814,21 +3960,19 @@ function handleSaveJuriAccounts_(payload) {
       var juriSheet = opened.ss.getSheetByName('Daftar_Juri');
       var aspectSheet = opened.ss.getSheetByName('Aspek_Penilaian');
       if (!juriSheet || !aspectSheet) throw new Error('Tab Daftar_Juri atau Aspek_Penilaian tidak ditemukan.');
+      ensureEventRoleColumns_(opened.ss);
+      var header = eventHeaderMap_(juriSheet);
       var currentRows = readTabRaw_(juriSheet).rows;
       var oldByNo = {};
       var maxNo = 0;
       currentRows.forEach(function (row, idx) {
-        var no = String(row[0] || '').trim();
+        var no = String(row[eventColumn_(header, 'No_Juri')] || '').trim();
         if (no) oldByNo[no] = row;
         maxNo = Math.max(maxNo, Number(no) || idx + 1);
       });
 
-      var organizerUsernames = {};
-      getOrganizerAccounts_(overview).forEach(function (account) {
-        organizerUsernames[account.username.toLowerCase()] = true;
-      });
+      var organizerUsernames = globalOrganizerUsernameSet_();
       var activeJenjang = normalizeJenjangList_(overview.Jenjang_Aktif);
-      var aspectRows = readTabRaw_(aspectSheet).rows;
       var accounts = [];
       var usedUsernames = {};
       var usedNos = {};
@@ -2846,45 +3990,51 @@ function handleSaveJuriAccounts_(payload) {
 
         var nama = String(item.nama || '').trim();
         var username = String(item.username || '').trim();
+        var accountType = String(item.jenisAkun || 'JURI').trim().toUpperCase();
         var jenjang = String(item.jenjang || '').trim();
         var status = String(item.status || 'Aktif').trim().toLowerCase() === 'nonaktif' ? 'Nonaktif' : 'Aktif';
-        var aspek = parseAspekTugas_(item.aspek);
+        var tasks = parseJuriTasks_(item.tugas);
+        if (accountType !== 'JURI' && accountType !== 'STOPWATCH') {
+          throw new Error('Jenis akun hanya boleh JURI atau STOPWATCH.');
+        }
         if (!nama) throw new Error('Nama Juri wajib diisi.');
-        registerUniqueUsername_(usedUsernames, username, 'Juri');
+        registerUniqueUsername_(usedUsernames, username, accountType);
         if (organizerUsernames[username.toLowerCase()]) {
           throw new Error('Username "' + username + '" sudah digunakan oleh akun Penyelenggara pada event ini.');
         }
-        if (activeJenjang.indexOf(jenjang) === -1) throw new Error('Jenjang tugas Juri harus jenjang aktif event.');
-        if (!aspek.length) throw new Error('Pilih minimal satu aspek untuk Juri ' + nama + '.');
-
-        var allowedAspects = {};
-        aspectRows.forEach(function (row) {
-          var rowJenjang = String(row[3] || '').trim();
-          var code = String(row[0] || '').trim();
-          if (code && (!rowJenjang || rowJenjang === jenjang)) allowedAspects[code] = true;
-        });
-        aspek.forEach(function (code) {
-          if (!allowedAspects[code]) throw new Error('Aspek "' + code + '" tidak tersedia untuk jenjang ' + jenjang + '.');
-        });
+        if (accountType === 'JURI') {
+          if (activeJenjang.indexOf(jenjang) === -1) throw new Error('Jenjang tugas Juri harus jenjang aktif event.');
+          if (!tasks.length) throw new Error('Pilih minimal satu tugas untuk Juri ' + nama + '.');
+        } else {
+          tasks = [];
+          jenjang = '';
+        }
 
         var old = oldByNo[no] || null;
         var pin = String(item.pin || '').trim();
         if (pin) assertValidPin_(pin, 'PIN Juri');
-        var pinHash = pin ? hashPin_(pin) : (old ? String(old[3] || '').trim() : '');
+        var pinHash = pin ? hashPin_(pin) : (old ? String(old[eventColumn_(header, 'PIN_Hash')] || '').trim() : '');
         if (!pinHash) throw new Error('PIN 4–6 digit wajib diisi untuk akun Juri baru: ' + username + '.');
+        var oldAspects = old ? parseAspekTugas_(old[eventColumn_(header, 'Aspek_Tugas')]) : [];
+        var aspects = accountType === 'JURI'
+          ? juriTaskAspects_(opened.ss, jenjang, tasks, tasks.length ? [] : oldAspects)
+          : [];
         accounts.push([
           no,
           safeSheetText_(nama),
           safeSheetText_(username),
           pinHash,
           jenjang,
-          JSON.stringify(aspek),
-          status
+          JSON.stringify(aspects),
+          status,
+          tasks.join(','),
+          accountType
         ]);
-        auditDetails.push(no + ':' + username + ' (' + jenjang + ', aspek ' + aspek.join(',') + ', ' + status + ')');
+        auditDetails.push(no + ':' + username + ' (' + accountType + ', ' +
+          (jenjang || '-') + ', tugas ' + tasks.join(',') + ', ' + status + ')');
       });
 
-      writeTableBlock_(juriSheet, ['No_Juri', 'Nama_Juri', 'Username', 'PIN_Hash', 'Jenjang_Tugas', 'Aspek_Tugas', 'Status'], accounts);
+      writeTableBlock_(juriSheet, EVENT_JURI_HEADERS, accounts);
       appendAuditRow_(
         opened.ss,
         session.username,
@@ -2942,10 +4092,11 @@ function handleSaveScoringForm_(payload) {
         throw new Error('Tab konfigurasi penilaian event tidak lengkap.');
       }
 
-      var aspectHeaders = ['Kode_Aspek', 'Nama_Aspek', 'Bobot_Persen', 'Jenjang', 'Urutan', 'Tipe_Input', 'Jumlah_Kolom', 'Auto_Step'];
-      var rubricHeaders = ['Kode_Aba', 'Nama_Aba', 'Kategori', 'Jenjang', 'Kode_Aspek', 'Nilai_Maks', 'Urutan', 'Keterangan'];
-      var penaltyHeaders = ['Kode_Penalti', 'Nama_Pelanggaran', 'Jenis', 'Poin_Pengurang', 'Interval_Detik', 'Keterangan'];
+      var aspectHeaders = SCORING_ASPECT_HEADERS;
+      var rubricHeaders = SCORING_RUBRIC_HEADERS;
+      var penaltyHeaders = EVENT_PENALTY_HEADERS;
       var aspectCodes = Object.create(null);
+      var aspectMap = Object.create(null);
       var aspects = payload.aspects.map(function (item, index) {
         if (!item || typeof item !== 'object') throw new Error('Data aspek baris ' + (index + 1) + ' tidak valid.');
         var code = String(item.code || '').trim();
@@ -2960,17 +4111,53 @@ function handleSaveScoringForm_(payload) {
         if (type === 'TOMBOL' && (!Number.isInteger(columns) || columns < 5 || columns > 9)) {
           throw new Error('Jumlah kolom kartu aspek "' + name + '" harus antara 5 sampai 9.');
         }
+        var juryCount = scoringNumber_(item.juryCount, 'Jumlah Juri aspek "' + name + '"', 1, 99);
+        if (!Number.isInteger(juryCount)) throw new Error('Jumlah Juri aspek "' + name + '" harus bilangan bulat.');
+        var budgetPerJury = scoringNumber_(item.budgetPerJury, 'Pagu per Juri aspek "' + name + '"', 0, null);
+        var championships = Array.isArray(item.championships) ? item.championships.slice() : [];
+        if (championships.some(function (value) {
+          return ['PERINGKAT', 'UMUM'].indexOf(String(value || '').toUpperCase()) === -1;
+        })) throw new Error('Kejuaraan aspek "' + name + '" hanya boleh PERINGKAT atau UMUM.');
+        championships = championships.map(function (value) { return String(value).toUpperCase(); });
+        if (championships.filter(function (value, position) {
+          return championships.indexOf(value) !== position;
+        }).length) throw new Error('Kejuaraan aspek "' + name + '" tidak boleh duplikat.');
+        var groups = Array.isArray(item.groups) ? item.groups : [];
+        if (!groups.length) throw new Error('Aspek "' + name + '" harus memiliki minimal satu grup pilihan.');
+        var groupMap = Object.create(null);
+        groups = groups.map(function (group, groupIndex) {
+          var label = String(group && group.label || '').trim();
+          var color = String(group && group.color || '').trim().toLowerCase();
+          var groupColumns = Number(group && group.columns);
+          if (!label || groupMap[label.toLowerCase()]) {
+            throw new Error('Label grup pilihan aspek "' + name + '" kosong atau duplikat pada grup ' + (groupIndex + 1) + '.');
+          }
+          if (!Number.isInteger(groupColumns) || groupColumns < 1 || groupColumns > 9) {
+            throw new Error('Jumlah kolom grup "' + label + '" harus 1 sampai 9.');
+          }
+          if (['coral', 'amber', 'steel', 'teal', 'emerald', 'navy'].indexOf(color) === -1) {
+            throw new Error('Warna grup "' + label + '" tidak valid.');
+          }
+          groupMap[label.toLowerCase()] = true;
+          return { label: safeSheetText_(label), columns: groupColumns, color: color };
+        });
         aspectCodes[code.toLowerCase()] = true;
-        return [
-          code,
-          safeSheetText_(name),
-          weight,
-          jenjang,
-          index + 1,
-          type,
-          type === 'TOMBOL' ? columns : 5,
-          item.autoStep === true ? 'TRUE' : 'FALSE'
-        ];
+        var aspectRow = {
+          Kode_Aspek: code,
+          Nama_Aspek: safeSheetText_(name),
+          Bobot_Persen: weight,
+          Jenjang: jenjang,
+          Urutan: index + 1,
+          Tipe_Input: type,
+          Jumlah_Kolom: type === 'TOMBOL' ? columns : 5,
+          Auto_Step: item.autoStep === true ? 'TRUE' : 'FALSE',
+          Jumlah_Juri: juryCount,
+          Pagu_Per_Juri: budgetPerJury,
+          Kejuaraan_JSON: JSON.stringify(championships),
+          Grup_Pilihan_JSON: JSON.stringify(groups)
+        };
+        aspectMap[code.toLowerCase()] = { groups: groupMap, juryCount: juryCount };
+        return aspectRow;
       });
       if (!aspects.length) throw new Error('Tambahkan minimal satu aspek penilaian.');
 
@@ -2980,21 +4167,46 @@ function handleSaveScoringForm_(payload) {
         var code = String(item.code || '').trim();
         var name = String(item.name || '').trim();
         var aspectCode = String(item.aspectCode || '').trim();
+        var maxScore = scoringNumber_(item.maxScore, 'Nilai maksimal aba-aba "' + name + '"', 0.01, null);
+        var aspect = aspectMap[aspectCode.toLowerCase()];
+        var choices = Array.isArray(item.choices) ? item.choices : [];
+        var choiceGroups = Array.isArray(item.choiceGroups) ? item.choiceGroups.map(function (group) {
+          return String(group || '').trim();
+        }) : [];
         if (!/^[A-Za-z0-9._-]{1,60}$/.test(code)) throw new Error('Kode butir baris ' + (index + 1) + ' tidak valid.');
         if (!name) throw new Error('Nama aba-aba baris ' + (index + 1) + ' wajib diisi.');
         if (rubricCodes[code.toLowerCase()]) throw new Error('Kode aba-aba "' + code + '" digunakan lebih dari sekali.');
-        if (!aspectCodes[aspectCode.toLowerCase()]) throw new Error('Aba-aba "' + name + '" harus ditautkan ke aspek pada jenjang ' + jenjang + '.');
+        if (!aspect) throw new Error('Aba-aba "' + name + '" harus ditautkan ke aspek pada jenjang ' + jenjang + '.');
+        if (!choices.length || choices.length !== choiceGroups.length) {
+          throw new Error('Butir "' + name + '" harus memiliki pilihan nilai dan satu grup untuk setiap pilihan.');
+        }
+        var usedChoices = Object.create(null);
+        choices = choices.map(function (value, choiceIndex) {
+          var score = scoringNumber_(value, 'Pilihan ' + (choiceIndex + 1) + ' butir "' + name + '"', 0.01, maxScore);
+          var key = String(score);
+          if (usedChoices[key]) throw new Error('Pilihan nilai butir "' + name + '" tidak boleh duplikat.');
+          usedChoices[key] = true;
+          if (!aspect.groups[choiceGroups[choiceIndex].toLowerCase()]) {
+            throw new Error('Pilihan ' + score + ' pada butir "' + name + '" tidak memiliki grup warna yang valid.');
+          }
+          return score;
+        });
+        if (!choices.some(function (value) { return Number(value) === maxScore; })) {
+          throw new Error('Daftar pilihan butir "' + name + '" harus memuat nilai maksimum.');
+        }
         rubricCodes[code.toLowerCase()] = true;
-        return [
-          code,
-          safeSheetText_(name),
-          safeSheetText_(String(item.category || 'Utama').trim()),
-          jenjang,
-          aspectCode,
-          scoringNumber_(item.maxScore, 'Nilai maksimal aba-aba "' + name + '"', 0.01, null),
-          index + 1,
-          safeSheetText_(item.note)
-        ];
+        return {
+          Kode_Aba: code,
+          Nama_Aba: safeSheetText_(name),
+          Kategori: safeSheetText_(String(item.category || 'Utama').trim()),
+          Jenjang: jenjang,
+          Kode_Aspek: aspectCode,
+          Nilai_Maks: maxScore,
+          Urutan: index + 1,
+          Keterangan: safeSheetText_(item.note),
+          Pilihan_Nilai_JSON: JSON.stringify(choices),
+          Grup_Pilihan_Per_Nilai_JSON: JSON.stringify(choiceGroups)
+        };
       });
 
       var penaltyCodes = Object.create(null);
@@ -3003,48 +4215,103 @@ function handleSaveScoringForm_(payload) {
         var code = String(item.code || '').trim();
         var name = String(item.name || '').trim();
         var type = String(item.type || '').trim().toUpperCase();
+        var unit = String(item.unit || 'KEJADIAN').trim().toUpperCase();
+        var disqualification = item.disqualification === true;
+        var automaticFrom = String(item.automaticFrom || '').trim().toLowerCase();
         if (!/^[A-Za-z0-9._-]{1,60}$/.test(code) || code.toUpperCase() === '__KONFIGURASI_WAKTU__') {
           throw new Error('Kode penalti baris ' + (index + 1) + ' tidak valid atau dicadangkan.');
         }
         if (!name) throw new Error('Nama penalti baris ' + (index + 1) + ' wajib diisi.');
         if (type !== 'PERINGKAT' && type !== 'UMUM') throw new Error('Jenis penalti "' + type + '" tidak dikenali.');
+        if (['KEJADIAN', 'ORANG', 'MENIT', 'DETIK'].indexOf(unit) === -1) {
+          throw new Error('Satuan penalti "' + name + '" tidak valid.');
+        }
+        if (automaticFrom && automaticFrom !== 'stopwatch') {
+          throw new Error('Sumber otomatis penalti "' + name + '" tidak valid.');
+        }
         if (penaltyCodes[code.toLowerCase()]) throw new Error('Kode penalti "' + code + '" digunakan lebih dari sekali.');
         penaltyCodes[code.toLowerCase()] = true;
-        var interval = scoringNumber_(item.interval, 'Interval penalti "' + name + '"', 0, null);
-        if (!Number.isInteger(interval)) throw new Error('Interval penalti "' + name + '" harus berupa detik bulat.');
-        return [
-          code,
-          safeSheetText_(name),
-          type,
-          scoringNumber_(item.points, 'Poin pengurang penalti "' + name + '"', 0, null),
-          interval,
-          safeSheetText_(item.note)
-        ];
+        return {
+          Kode_Penalti: code,
+          Nama_Pelanggaran: safeSheetText_(name),
+          Jenis: type,
+          Poin_Pengurang: disqualification ? 0 :
+            scoringNumber_(item.points, 'Poin per satuan penalti "' + name + '"', 0, null),
+          Interval_Detik: 0,
+          Keterangan: safeSheetText_(item.note),
+          Satuan: unit,
+          Diskualifikasi: disqualification ? 'TRUE' : 'FALSE',
+          Otomatis_Dari: automaticFrom
+        };
       });
 
       var maxSeconds = scoringNumber_(payload.maxSeconds, 'Batas waktu maksimal', 1, null);
       if (!Number.isInteger(maxSeconds)) throw new Error('Batas waktu maksimal harus berupa bilangan bulat detik.');
       var overtimeRate = scoringNumber_(payload.overtimeRate, 'Tarif denda per detik', 0, null);
+      var overtimeUnit = String(payload.overtimeUnit || 'DETIK').trim().toUpperCase();
+      var rounding = String(payload.rounding || 'TEPAT').trim().toUpperCase();
+      var timePenaltyRealm = String(payload.timePenaltyRealm || 'PERINGKAT').trim().toUpperCase();
+      var minSeconds = payload.minSeconds == null || payload.minSeconds === ''
+        ? null : scoringNumber_(payload.minSeconds, 'Batas waktu minimum', 1, null);
+      var minimumRule = String(payload.minimumRule || 'NONAKTIF').trim().toUpperCase();
+      var minimumValue = payload.minimumValue == null || payload.minimumValue === ''
+        ? null : scoringNumber_(payload.minimumValue, 'Nilai aturan bawah minimum', 0, null);
+      if (['DETIK', 'MENIT'].indexOf(overtimeUnit) === -1) throw new Error('Satuan denda waktu tidak valid.');
+      if (['TEPAT', 'NAIK'].indexOf(rounding) === -1) throw new Error('Pembulatan denda waktu tidak valid.');
+      if (['PERINGKAT', 'UMUM'].indexOf(timePenaltyRealm) === -1) throw new Error('Ranah denda waktu tidak valid.');
+      if (minSeconds != null && (!Number.isInteger(minSeconds) || minSeconds >= maxSeconds)) {
+        throw new Error('Batas waktu minimum harus bilangan bulat dan lebih kecil dari maksimum.');
+      }
+      if (['NONAKTIF', 'POTONG_TETAP', 'POTONG_PER_SATUAN', 'BATAS_NILAI'].indexOf(minimumRule) === -1) {
+        throw new Error('Aturan bawah minimum tidak valid.');
+      }
+      if (minimumRule !== 'NONAKTIF' && minSeconds == null) {
+        throw new Error('Batas minimum wajib diisi untuk mengaktifkan aturan bawah minimum.');
+      }
+      if ((minimumRule === 'POTONG_TETAP' || minimumRule === 'BATAS_NILAI') &&
+          (!Number.isFinite(minimumValue) || minimumValue < 0)) {
+        throw new Error('Nilai aturan bawah minimum wajib diisi.');
+      }
+      if (minimumRule === 'POTONG_PER_SATUAN' && overtimeRate <= 0) {
+        throw new Error('Tarif denda wajib lebih besar dari 0 untuk potong per satuan.');
+      }
       var juryCount = scoringNumber_(payload.juryCount, 'Jumlah juri', 1, 99);
       if (!Number.isInteger(juryCount)) throw new Error('Jumlah juri harus berupa bilangan bulat.');
+      aspects.forEach(function (aspect) {
+        juryCount = Math.max(juryCount, aspect.Jumlah_Juri);
+      });
+      var awardBudgets = payload.awardBudgets || {};
+      var championshipBudgets = {
+        PERINGKAT: scoringNumber_(awardBudgets.PERINGKAT, 'Target pagu PERINGKAT', 0, null),
+        UMUM: scoringNumber_(awardBudgets.UMUM, 'Target pagu UMUM', 0, null)
+      };
+      penalties.push({
+        Kode_Penalti: '__KONFIGURASI_WAKTU__',
+        Nama_Pelanggaran: 'Pengaturan batas waktu',
+        Jenis: 'KONFIGURASI',
+        Poin_Pengurang: overtimeRate,
+        Interval_Detik: maxSeconds,
+        Keterangan: 'Tarif denda kelebihan waktu',
+        Satuan: overtimeUnit,
+        Diskualifikasi: 'FALSE',
+        Otomatis_Dari: '',
+        Ranah_Denda_Waktu: timePenaltyRealm,
+        Pembulatan: rounding,
+        Batas_Minimum_Detik: minSeconds == null ? '' : minSeconds,
+        Aturan_Bawah_Minimum: minimumRule,
+        Nilai_Bawah_Minimum: minimumValue == null ? '' : minimumValue
+      });
 
-      var aspectRows = rowsOtherThanJenjang_(readTabRaw_(aspectSheet).rows, jenjang, aspectHeaders.length).concat(aspects);
-      var rubricRows = rowsOtherThanJenjang_(readTabRaw_(rubricSheet).rows, jenjang, rubricHeaders.length).concat(rubric);
-      penalties.push([
-        '__KONFIGURASI_WAKTU__',
-        'Pengaturan batas waktu',
-        'KONFIGURASI',
-        overtimeRate,
-        maxSeconds,
-        'Tarif poin per detik setelah batas waktu'
-      ]);
-
-      writeTableBlock_(aspectSheet, aspectHeaders, aspectRows);
-      writeTableBlock_(rubricSheet, rubricHeaders, rubricRows);
-      writeTableBlock_(penaltySheet, penaltyHeaders, penalties);
+      replaceScoringRowsForGrade_(aspectSheet, aspectHeaders, jenjang, aspects);
+      replaceScoringRowsForGrade_(rubricSheet, rubricHeaders, jenjang, rubric);
+      var penaltyHeader = ensureScoringHeaders_(penaltySheet, penaltyHeaders);
+      writeTableBlock_(penaltySheet, penaltyHeader.headers, penalties.map(function (row) {
+        return scoringRowFromObject_(penaltyHeader.headers, row);
+      }));
       var juryUpdates = {};
       juryUpdates['Jumlah_Juri_' + scoringGradeKey_(jenjang)] = juryCount;
       juryUpdates.Durasi_Target_Detik = maxSeconds;
+      juryUpdates.Pagu_Kejuaraan_JSON = JSON.stringify(championshipBudgets);
       upsertOverviewKeys_(overviewSheet, juryUpdates);
       appendAuditRow_(
         opened.ss,
@@ -3053,11 +4320,21 @@ function handleSaveScoringForm_(payload) {
         'SIMPAN_FORM_NILAI',
         'Simpan form nilai jenjang ' + jenjang,
         (
-          'Aspek: ' + aspects.map(function (row) { return row[0] + '=' + row[1] + ' (' + row[2] + '%, ' + row[5] + ')'; }).join(', ') +
-          '; aba-aba: ' + rubric.map(function (row) { return row[0] + '=' + row[1]; }).join(', ') +
-          '; penalti: ' + penalties.slice(0, -1).map(function (row) { return row[0] + '=' + row[1] + ' (' + row[2] + ', ' + row[3] + ')'; }).join(', ') +
-          '; waktu maksimal: ' + maxSeconds + ' detik; denda/detik: ' + overtimeRate +
-          '; jumlah juri: ' + juryCount
+          'Aspek: ' + aspects.map(function (row) {
+            return row.Kode_Aspek + '=' + row.Nama_Aspek + ' (pagu/Juri ' +
+              row.Pagu_Per_Juri + ', Juri ' + row.Jumlah_Juri + ')';
+          }).join(', ') +
+          '; aba-aba: ' + rubric.map(function (row) { return row.Kode_Aba + '=' + row.Nama_Aba; }).join(', ') +
+          '; penalti: ' + penalties.slice(0, -1).map(function (row) {
+            return row.Kode_Penalti + '=' + row.Nama_Pelanggaran + ' (' +
+              (row.Diskualifikasi === 'TRUE' ? 'DQ' : row.Poin_Pengurang + '/' + row.Satuan) +
+              ', ' + row.Jenis + ')';
+          }).join(', ') +
+          '; waktu maksimal: ' + maxSeconds + ' detik; denda/' + overtimeUnit + ': ' + overtimeRate +
+          '; pembulatan: ' + rounding + '; ranah denda waktu: ' + timePenaltyRealm +
+          '; minimum: ' + (minSeconds == null ? 'nonaktif' : minSeconds + ' detik (' + minimumRule + ')') +
+          '; jumlah juri: ' + juryCount +
+          '; pagu kejuaraan: ' + JSON.stringify(championshipBudgets)
         ).slice(0, 4500)
       );
       invalidatePublicCache_(kodeEvent);
@@ -3101,63 +4378,77 @@ function handleCopyScoringTemplate_(payload) {
         throw new Error('Tab konfigurasi penilaian event tidak lengkap.');
       }
 
-      var aspectHeaders = ['Kode_Aspek', 'Nama_Aspek', 'Bobot_Persen', 'Jenjang', 'Urutan', 'Tipe_Input', 'Jumlah_Kolom', 'Auto_Step'];
-      var rubricHeaders = ['Kode_Aba', 'Nama_Aba', 'Kategori', 'Jenjang', 'Kode_Aspek', 'Nilai_Maks', 'Urutan', 'Keterangan'];
-      var penaltyHeaders = ['Kode_Penalti', 'Nama_Pelanggaran', 'Jenis', 'Poin_Pengurang', 'Interval_Detik', 'Keterangan'];
+      var aspectHeaders = SCORING_ASPECT_HEADERS;
+      var rubricHeaders = SCORING_RUBRIC_HEADERS;
+      var penaltyHeaders = EVENT_PENALTY_HEADERS;
+      var sourceAspectHeader = ensureScoringHeaders_(sourceAspectSheet, aspectHeaders);
+      var sourceRubricHeader = ensureScoringHeaders_(sourceRubricSheet, rubricHeaders);
+      ensureScoringHeaders_(targetAspectSheet, aspectHeaders);
+      ensureScoringHeaders_(targetRubricSheet, rubricHeaders);
+      var sourcePenaltyHeader = ensureScoringHeaders_(sourcePenaltySheet, penaltyHeaders);
+      var targetPenaltyHeader = ensureScoringHeaders_(targetPenaltySheet, penaltyHeaders);
       var sourceAspects = readTabRaw_(sourceAspectSheet).rows.filter(function (row) {
-        return String(row[3] || '').trim() === sourceJenjang && String(row[0] || '').trim();
+        return String(row[sourceAspectHeader.columns.jenjang] || '').trim() === sourceJenjang &&
+          String(row[sourceAspectHeader.columns.kode_aspek] || '').trim();
       }).map(function (row) {
-        var copy = row.slice(0, aspectHeaders.length);
-        while (copy.length < aspectHeaders.length) copy.push('');
-        copy[3] = targetJenjang;
+        var copy = scoringObjectFromRow_(sourceAspectHeader.headers, row);
+        copy.Jenjang = targetJenjang;
         return copy;
       });
       if (!sourceAspects.length) throw new Error('Jenjang sumber belum memiliki aspek yang dapat disalin.');
       var sourceRubric = readTabRaw_(sourceRubricSheet).rows.filter(function (row) {
-        return String(row[3] || '').trim() === sourceJenjang && String(row[0] || '').trim();
+        return String(row[sourceRubricHeader.columns.jenjang] || '').trim() === sourceJenjang &&
+          String(row[sourceRubricHeader.columns.kode_aba] || '').trim();
       }).map(function (row) {
-        var copy = row.slice(0, rubricHeaders.length);
-        while (copy.length < rubricHeaders.length) copy.push('');
-        copy[3] = targetJenjang;
+        var copy = scoringObjectFromRow_(sourceRubricHeader.headers, row);
+        copy.Jenjang = targetJenjang;
         return copy;
       });
       var sourcePenalties = readTabRaw_(sourcePenaltySheet).rows.filter(function (row) {
-        return String(row[0] || '').trim();
+        return String(row[sourcePenaltyHeader.columns.kode_penalti] || '').trim();
       }).map(function (row) {
-        var copy = row.slice(0, penaltyHeaders.length);
-        while (copy.length < penaltyHeaders.length) copy.push('');
-        return copy;
+        return scoringObjectFromRow_(sourcePenaltyHeader.headers, row);
       });
       var sourceTimeConfig = sourcePenalties.filter(function (row) {
-        return String(row[0] || '').trim() === '__KONFIGURASI_WAKTU__';
+        return String(row.Kode_Penalti || '').trim() === '__KONFIGURASI_WAKTU__';
       })[0];
-      var maxSeconds = Number((sourceTimeConfig && sourceTimeConfig[4]) || sourceOverview.Durasi_Target_Detik) || 480;
+      var maxSeconds = Number((sourceTimeConfig && sourceTimeConfig.Interval_Detik) ||
+        sourceOverview.Durasi_Target_Detik) || 480;
       if (sourceTimeConfig) {
-        sourceTimeConfig[4] = maxSeconds;
+        sourceTimeConfig.Interval_Detik = maxSeconds;
       } else {
-        sourcePenalties.push([
-          '__KONFIGURASI_WAKTU__',
-          'Pengaturan batas waktu',
-          'KONFIGURASI',
-          0,
-          maxSeconds,
-          'Tarif poin per detik setelah batas waktu'
-        ]);
+        sourceTimeConfig = {
+          Kode_Penalti: '__KONFIGURASI_WAKTU__',
+          Nama_Pelanggaran: 'Pengaturan batas waktu',
+          Jenis: 'KONFIGURASI',
+          Poin_Pengurang: 0,
+          Interval_Detik: maxSeconds,
+          Keterangan: 'Tarif denda kelebihan waktu',
+          Satuan: 'DETIK',
+          Diskualifikasi: 'FALSE',
+          Ranah_Denda_Waktu: 'PERINGKAT',
+          Pembulatan: 'TEPAT',
+          Aturan_Bawah_Minimum: 'NONAKTIF'
+        };
+        sourcePenalties.push(sourceTimeConfig);
       }
 
-      var targetAspects = rowsOtherThanJenjang_(readTabRaw_(targetAspectSheet).rows, targetJenjang, aspectHeaders.length).concat(sourceAspects);
-      var targetRubric = rowsOtherThanJenjang_(readTabRaw_(targetRubricSheet).rows, targetJenjang, rubricHeaders.length).concat(sourceRubric);
       var sourceJuryKey = 'Jumlah_Juri_' + scoringGradeKey_(sourceJenjang);
       var targetJuryKey = 'Jumlah_Juri_' + scoringGradeKey_(targetJenjang);
       var juryCount = Number(sourceOverview[sourceJuryKey] || sourceOverview.Jumlah_Juri) || 3;
 
-      writeTableBlock_(targetAspectSheet, aspectHeaders, targetAspects);
-      writeTableBlock_(targetRubricSheet, rubricHeaders, targetRubric);
-      writeTableBlock_(targetPenaltySheet, penaltyHeaders, sourcePenalties);
+      replaceScoringRowsForGrade_(targetAspectSheet, aspectHeaders, targetJenjang, sourceAspects);
+      replaceScoringRowsForGrade_(targetRubricSheet, rubricHeaders, targetJenjang, sourceRubric);
+      writeTableBlock_(targetPenaltySheet, targetPenaltyHeader.headers, sourcePenalties.map(function (row) {
+        return scoringRowFromObject_(targetPenaltyHeader.headers, row);
+      }));
       upsertOverviewKeys_(targetOverviewSheet, (function () {
         var updates = {};
         updates[targetJuryKey] = juryCount;
         updates.Durasi_Target_Detik = maxSeconds;
+        if (sourceOverview.Pagu_Kejuaraan_JSON) {
+          updates.Pagu_Kejuaraan_JSON = sourceOverview.Pagu_Kejuaraan_JSON;
+        }
         return updates;
       })());
       appendAuditRow_(
@@ -3213,20 +4504,28 @@ function handleSaveChampionship_(payload) {
         if (code) rubricMap[code] = String(row[4] || '').trim();
       });
 
-      var tieKeys = Object.create(null);
-      var tieBreakers = payload.tieBreakers.map(function (item, index) {
+      var defaultTieBreakers = payload.tieBreakers.map(function (item, index) {
         if (!item || typeof item !== 'object') throw new Error('Tie-Breaker baris ' + (index + 1) + ' tidak valid.');
         var type = String(item.type || '').trim().toUpperCase();
         var code = String(item.code || '').trim();
-        if ((type !== 'ASPEK' && type !== 'BUTIR') ||
+        if ((type !== 'ASPEK' && type !== 'BUTIR' && type !== 'RUMUS') ||
             (type === 'ASPEK' && !aspectMap[code]) ||
-            (type === 'BUTIR' && !Object.prototype.hasOwnProperty.call(rubricMap, code))) {
+            (type === 'BUTIR' && !Object.prototype.hasOwnProperty.call(rubricMap, code)) ||
+            (type === 'RUMUS' && code !== 'TOTAL_PERINGKAT')) {
           throw new Error('Tie-Breaker baris ' + (index + 1) + ' tidak cocok dengan jenjang aktif.');
         }
-        var key = type + ':' + code;
-        if (tieKeys[key]) throw new Error('Tie-Breaker "' + code + '" terdaftar lebih dari sekali.');
-        tieKeys[key] = true;
         return { type: type, code: code };
+      });
+      var finalTieBreakRule = String(payload.finalTieBreakRule || 'NO_TAMPIL_TERKECIL').trim().toUpperCase();
+      if (['NO_TAMPIL_TERKECIL', 'TETAP_SERI'].indexOf(finalTieBreakRule) === -1) {
+        throw new Error('Aturan seri akhir event tidak dikenali.');
+      }
+
+      var participantMap = Object.create(null);
+      readTabRaw_(opened.ss.getSheetByName('Peserta')).rows.forEach(function (row) {
+        if (String(row[1] || '').trim() !== jenjang) return;
+        var no = String(row[0] || '').trim();
+        if (no) participantMap[no] = true;
       });
 
       if (!payload.awards.length) throw new Error('Tambahkan minimal satu gelar kejuaraan.');
@@ -3247,6 +4546,26 @@ function handleSaveChampionship_(payload) {
         if (['TANPA_POTONGAN', 'PERINGKAT', 'UMUM'].indexOf(penalty) === -1) {
           throw new Error('Aturan penalti gelar "' + name + '" tidak dikenali.');
         }
+        var manualInput = item.manualInput === true;
+        var awardTieKeys = Object.create(null);
+        var awardTieBreakers = (Array.isArray(item.tieBreakers) ? item.tieBreakers : defaultTieBreakers)
+          .map(function (tieItem, tieIndex) {
+            if (!tieItem || typeof tieItem !== 'object') {
+              throw new Error('Tie-Breaker gelar "' + name + '" baris ' + (tieIndex + 1) + ' tidak valid.');
+            }
+            var tieType = String(tieItem.type || '').trim().toUpperCase();
+            var tieCode = String(tieItem.code || '').trim();
+            if ((tieType !== 'ASPEK' && tieType !== 'BUTIR' && tieType !== 'RUMUS') ||
+                (tieType === 'ASPEK' && !aspectMap[tieCode]) ||
+                (tieType === 'BUTIR' && !Object.prototype.hasOwnProperty.call(rubricMap, tieCode)) ||
+                (tieType === 'RUMUS' && tieCode !== 'TOTAL_PERINGKAT')) {
+              throw new Error('Tie-Breaker gelar "' + name + '" baris ' + (tieIndex + 1) + ' tidak cocok dengan jenjang aktif.');
+            }
+            var tieKey = tieType + ':' + tieCode;
+            if (awardTieKeys[tieKey]) throw new Error('Tie-Breaker "' + tieCode + '" pada gelar "' + name + '" duplikat.');
+            awardTieKeys[tieKey] = true;
+            return { type: tieType, code: tieCode };
+          });
 
         var mappedKeys = Object.create(null);
         var mappedAspects = Object.create(null);
@@ -3272,7 +4591,15 @@ function handleSaveChampionship_(payload) {
             throw new Error('Gelar "' + name + '" tidak boleh memetakan seluruh aspek sekaligus butir di aspek yang sama.');
           }
         });
-        if (!mappings.length) throw new Error('Pilih minimal satu sumber nilai untuk gelar "' + name + '".');
+        if (!mappings.length && !manualInput) throw new Error('Pilih minimal satu sumber nilai untuk gelar "' + name + '".');
+        var manualScores = item.manualScores && typeof item.manualScores === 'object'
+          ? item.manualScores : {};
+        Object.keys(manualScores).forEach(function (teamNo) {
+          var score = Number(manualScores[teamNo]);
+          if (!manualInput || !participantMap[teamNo] || !isFinite(score) || score < 0) {
+            throw new Error('Nilai manual pada gelar "' + name + '" harus angka tidak negatif untuk peserta jenjang ini.');
+          }
+        });
 
         return [
           code,
@@ -3283,22 +4610,27 @@ function handleSaveChampionship_(payload) {
           index + 1,
           JSON.stringify(mappings),
           penalty,
-          JSON.stringify(tieBreakers)
+          JSON.stringify(awardTieBreakers),
+          JSON.stringify(manualScores),
+          finalTieBreakRule
         ];
       });
 
       var existingRows = readTabRaw_(championshipSheet).rows.filter(function (row) {
         return String(row[2] || '').trim() !== jenjang && participantHasData_(row);
       }).map(function (row) {
-        var copy = row.slice(0, 9);
-        while (copy.length < 9) copy.push('');
+        var copy = row.slice(0, 11);
+        while (copy.length < 11) copy.push('');
         return copy;
       });
       writeTableBlock_(
         championshipSheet,
-        ['Kode_Juara', 'Nama_Kategori', 'Jenjang', 'Basis_Hitung', 'Jumlah_Pemenang', 'Urutan_MC', 'Pemetaan_Nilai_JSON', 'Perlakuan_Penalti', 'Prioritas_Tie_Breaker_JSON'],
+        ['Kode_Juara', 'Nama_Kategori', 'Jenjang', 'Basis_Hitung', 'Jumlah_Pemenang', 'Urutan_MC', 'Pemetaan_Nilai_JSON', 'Perlakuan_Penalti', 'Prioritas_Tie_Breaker_JSON', 'Nilai_Manual_JSON', 'Aturan_Seri_Akhir'],
         existingRows.concat(rows)
       );
+      upsertOverviewKeys_(opened.ss.getSheetByName('Overview'), {
+        Aturan_Seri_Akhir: finalTieBreakRule
+      });
       appendAuditRow_(
         opened.ss,
         session.username,
@@ -3306,7 +4638,7 @@ function handleSaveChampionship_(payload) {
         'SIMPAN_KEJUARAAN',
         'Simpan pengaturan kejuaraan jenjang ' + jenjang,
         'Gelar: ' + rows.map(function (row) { return row[0] + '=' + row[1] + ' (' + row[7] + ')'; }).join(', ') +
-          '; agregasi juri: JUMLAH; perlakuan DQ: dikeluarkan dari peringkat'
+          '; agregasi juri: JUMLAH; perlakuan DQ: dikeluarkan dari peringkat dan ditandai'
       );
       invalidatePublicCache_(kodeEvent);
       return { kodeEvent: kodeEvent, jenjang: jenjang, jumlahGelar: rows.length };
@@ -3472,7 +4804,12 @@ function syncMasterIdentity_(meta, fields) {
     Penanggungjawab_Event: fields.penanggungjawab,
     Instansi_Penyelenggara_Event: fields.instansi,
     Tanggal: fields.tanggal,
-    Status: fields.status
+    Status: fields.status,
+    Tingkatan_Event: fields.tingkatanEvent,
+    Provinsi: fields.provinsi,
+    Kabupaten_Kota: fields.kabupatenKota,
+    Tanggal_Selesai: fields.tanggalSelesai,
+    Pamflet_URL: fields.pamfletUrl
   };
   Object.keys(fieldsByHeader).forEach(function (name) {
     if (fieldsByHeader[name] != null) {
@@ -3576,13 +4913,60 @@ function handleUpdateOverview_(payload) {
   if (payload.venue != null) {
     updates.Venue = String(payload.venue || '').trim();
   }
-  if (payload.tanggal != null) {
-    var tanggal = String(payload.tanggal || '').trim();
-    if (tanggal && !/^\d{4}-\d{2}-\d{2}$/.test(tanggal)) {
-      return jsonResponse_(false, null, 'Tanggal harus berformat tahun-bulan-hari.');
+  if (payload.lokasi != null) {
+    updates.Lokasi = String(payload.lokasi || '').trim();
+  }
+  if (payload.tingkatanEvent != null) {
+    var tingkat = String(payload.tingkatanEvent || '').trim();
+    if (['Nasional', 'Provinsi', 'Kabupaten'].indexOf(tingkat) === -1) {
+      return jsonResponse_(false, null, 'Tingkatan event tidak dikenali.');
     }
-    updates.Tanggal = tanggal;
-    masterFields.tanggal = tanggal;
+    updates.Tingkatan_Event = tingkat;
+    masterFields.tingkatanEvent = tingkat;
+  }
+  if (payload.provinsi != null) {
+    updates.Provinsi = String(payload.provinsi || '').trim();
+    masterFields.provinsi = updates.Provinsi;
+  }
+  if (payload.kabupatenKota != null) {
+    updates.Kabupaten_Kota = String(payload.kabupatenKota || '').trim();
+    masterFields.kabupatenKota = updates.Kabupaten_Kota;
+  }
+  var requestedLevel = payload.tingkatanEvent != null
+    ? String(payload.tingkatanEvent || '').trim()
+    : '';
+  var requestedProvince = payload.provinsi != null
+    ? String(payload.provinsi || '').trim()
+    : '';
+  var requestedCity = payload.kabupatenKota != null
+    ? String(payload.kabupatenKota || '').trim()
+    : '';
+  if (requestedLevel && requestedLevel !== 'Nasional' && !requestedProvince) {
+    return jsonResponse_(false, null, 'Provinsi wajib dipilih untuk tingkatan event ini.');
+  }
+  if (requestedLevel === 'Kabupaten' && !requestedCity) {
+    return jsonResponse_(false, null, 'Kabupaten/Kota wajib dipilih untuk tingkatan Kabupaten.');
+  }
+  if (payload.tanggal != null || payload.tanggalMulai != null) {
+    var tanggalMulai = String(payload.tanggalMulai != null ? payload.tanggalMulai : payload.tanggal || '').trim();
+    if (tanggalMulai && !/^\d{4}-\d{2}-\d{2}$/.test(tanggalMulai)) {
+      return jsonResponse_(false, null, 'Tanggal mulai harus berformat tahun-bulan-hari.');
+    }
+    updates.Tanggal = tanggalMulai;
+    updates.Tanggal_Mulai = tanggalMulai;
+    masterFields.tanggal = tanggalMulai;
+  }
+  if (payload.tanggalSelesai != null) {
+    var tanggalSelesai = String(payload.tanggalSelesai || '').trim();
+    if (tanggalSelesai && !/^\d{4}-\d{2}-\d{2}$/.test(tanggalSelesai)) {
+      return jsonResponse_(false, null, 'Tanggal selesai harus berformat tahun-bulan-hari.');
+    }
+    var tanggalAwal = String(updates.Tanggal_Mulai || updates.Tanggal || '');
+    if (tanggalSelesai && tanggalAwal && tanggalSelesai < tanggalAwal) {
+      return jsonResponse_(false, null, 'Tanggal selesai tidak boleh sebelum tanggal mulai.');
+    }
+    updates.Tanggal_Selesai = tanggalSelesai;
+    masterFields.tanggalSelesai = tanggalSelesai;
   }
   if (payload.status != null) {
     var status = String(payload.status || '').trim();
@@ -3772,6 +5156,7 @@ function handleUploadFile_(payload) {
           patch[key] = url;
           return patch;
         })());
+        if (kind === 'pamflet') syncMasterIdentity_(opened.meta, { pamfletUrl: url });
         appendAuditRow_(
           opened.ss,
           session.username,
@@ -3854,10 +5239,155 @@ function setupTemplateDatabase() {
   }
 
   ensureMasterHeaders_(openMasterSheet_());
+  ensureOrganizerAccountSheet_(openMasterSpreadsheet_());
 
   Logger.log('TEMPLATE_DB_ID = ' + templateId);
   Logger.log('MASTER_INDEX_ID = ' + masterId);
   return { TEMPLATE_DB_ID: templateId, MASTER_INDEX_ID: masterId };
+}
+
+function migrasiAkunPenyelenggara() {
+  var props = PropertiesService.getScriptProperties();
+  if (props.getProperty('MIGRASI_AKUN_PENYELENGGARA_SELESAI') === 'true') {
+    return { migrated: false, message: 'Migrasi akun Penyelenggara sudah pernah dijalankan.' };
+  }
+
+  return withScriptLock_(function () {
+    if (props.getProperty('MIGRASI_AKUN_PENYELENGGARA_SELESAI') === 'true') {
+      return { migrated: false, message: 'Migrasi akun Penyelenggara sudah pernah dijalankan.' };
+    }
+
+    var masterSs = openMasterSpreadsheet_();
+    var accountSheet = ensureOrganizerAccountSheet_(masterSs);
+    var accountHeader = organizerHeaderMap_(accountSheet);
+    var accountRows = accountSheet.getDataRange().getValues();
+    var accountsByUsername = Object.create(null);
+    accountRows.slice(1).forEach(function (row, index) {
+      var username = String(row[accountHeader.columns.username] || '').trim();
+      if (username) accountsByUsername[username.toLowerCase()] = {
+        rowIndex: index + 2,
+        row: row,
+        pinHash: String(row[accountHeader.columns.pin_hash] || '').trim()
+      };
+    });
+
+    var master = openMasterSheet_();
+    var masterHeader = masterHeaderMap_(master);
+    var masterRows = master.getDataRange().getValues();
+    var migratedAccounts = 0;
+    var ownersAssigned = 0;
+    var skippedWithoutHash = 0;
+    var pinHashConflicts = [];
+    var now = new Date().toISOString();
+
+    for (var i = 1; i < masterRows.length; i++) {
+      var masterRow = masterRows[i];
+      var kodeEvent = String(masterRowValue_(masterRow, masterHeader.columns, 'Kode_Event') || '').trim();
+      var spreadsheetId = String(masterRowValue_(masterRow, masterHeader.columns, 'Spreadsheet_ID_Event') || '').trim();
+      if (!kodeEvent || !spreadsheetId) continue;
+
+      var eventSs = SpreadsheetApp.openById(spreadsheetId);
+      var overviewSheet = eventSs.getSheetByName('Overview');
+      if (!overviewSheet) continue;
+      var overview = parseOverviewRaw_(eventSs);
+      var primaryUsername = String(overview.Penyelenggara_Username || '').trim();
+      var legacyAccounts = [];
+      if (primaryUsername) {
+        var primaryHash = String(overview.Penyelenggara_PIN_Hash || '').trim();
+        if (!isStoredPinHash_(primaryHash) && /^\d{4,6}$/.test(primaryHash)) {
+          primaryHash = hashPin_(primaryHash);
+        }
+        legacyAccounts.push({
+          username: primaryUsername,
+          nama: String(overview.Penyelenggara_Nama || 'Penyelenggara').trim(),
+          pinHash: primaryHash,
+          status: 'Aktif'
+        });
+      }
+
+      var extras = [];
+      try {
+        extras = JSON.parse(overview.Akun_Penyelenggara_JSON || '[]');
+      } catch (parseError) {
+        Logger.log('Akun Penyelenggara legacy tidak valid pada event ' + kodeEvent + '.');
+      }
+      if (Array.isArray(extras)) {
+        extras.forEach(function (account) {
+          if (!account || !String(account.username || '').trim()) return;
+          var extraHash = String(account.pinHash || '').trim();
+          var legacyPin = String(account.pin || '').trim();
+          if (!isStoredPinHash_(extraHash) && /^\d{4,6}$/.test(legacyPin)) {
+            extraHash = hashPin_(legacyPin);
+          }
+          legacyAccounts.push({
+            username: String(account.username).trim(),
+            nama: String(account.nama || 'Penyelenggara').trim(),
+            pinHash: extraHash,
+            status: String(account.status || 'Aktif').trim()
+          });
+        });
+      }
+
+      legacyAccounts.forEach(function (legacy) {
+        var usernameKey = legacy.username.toLowerCase();
+        var existing = accountsByUsername[usernameKey];
+        if (existing) {
+          if (!isStoredPinHash_(existing.pinHash) && isStoredPinHash_(legacy.pinHash)) {
+            existing.row[accountHeader.columns.pin_hash] = legacy.pinHash;
+            accountSheet.getRange(existing.rowIndex, accountHeader.columns.pin_hash + 1).setValue(legacy.pinHash);
+            existing.pinHash = legacy.pinHash;
+          }
+          // Bila akun lama terduplikasi, hash valid pertama menjadi kredensial global.
+          if (isStoredPinHash_(legacy.pinHash) && isStoredPinHash_(existing.pinHash) &&
+              legacy.pinHash !== existing.pinHash) pinHashConflicts.push(legacy.username);
+          return;
+        }
+        if (!isStoredPinHash_(legacy.pinHash)) {
+          skippedWithoutHash++;
+        }
+        var row = Array(accountHeader.width).fill('');
+        row[accountHeader.columns.username] = legacy.username;
+        row[accountHeader.columns.nama] = legacy.nama;
+        row[accountHeader.columns.pin_hash] = isStoredPinHash_(legacy.pinHash) ? legacy.pinHash : '';
+        row[accountHeader.columns.status] =
+          String(legacy.status || '').trim().toUpperCase() === 'NONAKTIF' ? 'Nonaktif' : 'Aktif';
+        row[accountHeader.columns.dibuat] = now;
+        accountSheet.getRange(accountSheet.getLastRow() + 1, 1, 1, accountHeader.width).setValues([row]);
+        accountsByUsername[usernameKey] = {
+          rowIndex: accountSheet.getLastRow(),
+          row: row,
+          pinHash: isStoredPinHash_(legacy.pinHash) ? legacy.pinHash : ''
+        };
+        migratedAccounts++;
+      });
+
+      var currentOwner = String(masterRowValue_(masterRow, masterHeader.columns, 'Pemilik_Username') || '').trim();
+      var ownerUsername = currentOwner || primaryUsername;
+      if (!ownerUsername && legacyAccounts.length) ownerUsername = legacyAccounts[0].username;
+      if (!currentOwner && ownerUsername) {
+        masterRow[masterHeader.columns[masterHeaderKey_('Pemilik_Username')]] = ownerUsername;
+        ownersAssigned++;
+      }
+      master.getRange(i + 1, 1, 1, masterHeader.width).setValues([masterRow]);
+
+      upsertOverviewKeys_(overviewSheet, {
+        Penyelenggara_Username: ownerUsername,
+        Penyelenggara_PIN_Hash: '',
+        Akun_Penyelenggara_JSON: '[]'
+      });
+    }
+
+    props.setProperty('MIGRASI_AKUN_PENYELENGGARA_SELESAI', 'true');
+    return {
+      migrated: true,
+      accountsMigrated: migratedAccounts,
+      ownersAssigned: ownersAssigned,
+      accountsWithoutUsablePin: skippedWithoutHash,
+      pinHashConflicts: pinHashConflicts.filter(function (name, index, list) {
+        return list.indexOf(name) === index;
+      })
+    };
+  });
 }
 
 /**

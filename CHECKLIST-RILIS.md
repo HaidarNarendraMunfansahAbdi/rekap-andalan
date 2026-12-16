@@ -16,6 +16,19 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 - [x] Hash PIN PBKDF2 cocok dengan implementasi Node.js standar (salt UTF-8); salt berbeda, PIN benar/salah, dan deteksi hash lama untuk migrasi terverifikasi dengan mock lokal.
 - [x] Pemeriksaan sintaks JavaScript/GAS dan `git diff --check`.
 
+## Regresi REVISI 2 — pemeriksaan lokal/mock
+
+- [x] Jalankan ulang `RekapHitung.runTests()`: 18/18 uji lulus.
+- [x] Jalankan `ujiGoldenPaskaraksa()`: 156 perbandingan peringkat lulus; satu tim anomali `SMPN 1 BARAT` dilewati.
+- [x] Mock otorisasi GAS: Juri A/B hanya membaca slot nilai masing-masing; slot kiriman mengikuti sesi server meski klien mengirim slot lain; aspek di luar tugas ditolak.
+- [x] Mock otorisasi GAS: STOPWATCH ditolak saat mengirim nilai dan state-nya hanya memuat peserta aman serta catatan waktu; Penyelenggara A ditolak untuk event milik B.
+- [x] Navigasi kelima tab dashboard; seluruh panel dapat berpindah tanpa error JavaScript.
+- [x] Uji responsif dashboard, Juri, dan Stopwatch pada 360, 412, 768, 1024, 1366, 1920 px serta landscape 844 × 390: tidak ada overflow dokumen atau tumpang tindih header/konten.
+- [x] Service Worker v12 berhasil terpasang di browser lokal; seluruh 30 aset app shell tersedia, termasuk `juri.html`, `stopwatch.html`, preset, golden, dan tiga ikon PWA. Cache berisi golden serta ikon; permintaan GAS tidak dimasukkan ke app shell.
+- [x] `manifest.json` memakai tiga ikon file dengan ukuran dan `purpose` terpisah; `sw.js` lolos pemeriksaan sintaks dan `git diff --check`.
+- Catatan batas uji: API GAS dipalsukan di browser dan helper GAS diuji dengan mock terisolasi; ini bukan uji deployment Google Apps Script/Sheets produksi atau perangkat fisik.
+- Catatan harness: repositori tidak memiliki file test/spec atau test runner terpisah. Pemeriksaan mock yang dapat dijalankan ulang pada sesi ini dicantumkan di bagian ini; butir pada `Pemeriksaan lokal` adalah hasil validasi terdahulu.
+
 ## Wajib diverifikasi sebelum rilis
 
 - [ ] Uji offline 30 menit pada perangkat Juri sungguhan dengan GAS aktif; pastikan kiriman bertahan setelah reload, tersinkron tepat sekali, dan status terkunci benar.
@@ -57,7 +70,11 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 ## Bug dan asumsi terbuka
 
 - **Migrasi hash PIN:** hash baru menggunakan PBKDF2-HMAC-SHA256 dengan salt acak dan pepper Script Properties. Hash lama kompatibel untuk login dan ditingkatkan setelah autentikasi sukses; akun yang belum login/reset masih memakai hash SHA-256 cepat. Verifikasi aktual di deployment GAS belum dilakukan. PIN 4–6 digit tetap memiliki ruang tebakan terbatas; lindungi akses GAS/Script Properties dan pantau percobaan login.
-- **Asumsi penalti timer:** penalti otomatis kelebihan waktu dikategorikan sebagai Penalti Umum; penalti manual dapat disimpan ke masing-masing kategori. Konfirmasi kategori denda waktu ini sebelum event pertama karena SPEC tidak menetapkannya secara eksplisit.
+- **Ranah denda waktu:** nilai awal mengikuti preset Excel, yaitu PERINGKAT; Admin Event tetap dapat memilih PERINGKAT atau UMUM per event.
+- **Asumsi minimum waktu:** aturan bila durasi di bawah minimum belum final; opsi potong tetap, potong per satuan, dan batas nilai tersedia, tetapi NONAKTIF sampai Admin Event mengonfigurasi event.
+- **Asumsi seri akhir:** jika semua nilai dan tie-break tetap sama, nomor tampil lebih kecil menang secara default; konfirmasikan bila kebijakan panitia berbeda.
+- **Asumsi diskualifikasi:** tim DQ dikeluarkan dari peringkat dan tetap ditandai DQ; konfirmasikan kebijakan ini sebelum event.
+- **Asumsi revisi nilai Juri:** pemilik kiriman dapat mengubah nilai hanya sebelum tim divalidasi final; setiap revisi harus tercatat lama→baru pada `Audit_Log`.
 - **Asumsi batas login:** penghitung kegagalan berumur 10 menit; setelah lima kegagalan, lockout berlangsung 10 menit. Pastikan perilaku ini sesuai kebijakan panitia.
 - **Audit login event tidak dikenal:** kegagalan tetap dihitung dan mendapat respons generik, tetapi tidak dapat ditulis ke `Audit_Log` event karena event tersebut tidak ada atau databasenya tidak dapat dibuka.
 - **Migrasi Timer_Lapangan:** baris lama tanpa kolom penalti terpisah ditafsirkan sebagai Penalti Umum; penyimpanan berikutnya menambahkan kolom Penalti Peringkat/Umum tanpa menghapus kolom lama.

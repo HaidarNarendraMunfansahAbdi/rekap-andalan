@@ -4,6 +4,7 @@
 
   const JENJANG = ['SD/MI', 'SMP/MTs', 'SMA/SMK/MA', 'Purna/Umum'];
   const STATUS_LIST = ['Persiapan', 'Aktif', 'Penilaian Selesai', 'Hasil Disahkan', 'Diarsipkan'];
+  const TINGKATAN_EVENT = ['Nasional', 'Provinsi', 'Kabupaten'];
   const MAX_IMAGE_BYTES = 700 * 1024;
 
   function esc(val) {
@@ -72,6 +73,103 @@
     return Array.from(root.querySelectorAll('input[name="' + boxName + '"]:checked')).map(function (el) {
       return el.value;
     });
+  }
+
+  function regionData() {
+    return global.RekapWilayah || [];
+  }
+
+  function renderTierRadios(prefix, level) {
+    return '<div class="field ov-tier-field"><span class="hint">TINGKATAN EVENT <b>(wajib)</b></span>' +
+      '<div class="seg ov-tier-options" role="radiogroup" aria-label="Tingkatan event">' +
+      TINGKATAN_EVENT.map(function (item) {
+        const selected = item === level;
+        return '<label class="ov-tier-option"><input type="radio" name="' + prefix + '-level" value="' + item + '"' +
+          (selected ? ' checked' : '') + '><span>' + item + '</span></label>';
+      }).join('') + '</div>' +
+      '<p class="hint ov-tier-hint" id="' + prefix + '-tier-hint"' + (level ? ' hidden' : '') + '>Pilih tingkatan event terlebih dahulu.</p>' +
+      '</div>';
+  }
+
+  function renderRegionFields(prefix, province, city) {
+    const regions = regionData();
+    const selectedProvince = String(province || '');
+    const provinceOptions = regions.map(function (item) {
+      return '<option value="' + esc(item.nama) + '"' +
+        (item.nama === selectedProvince ? ' selected' : '') + '>' + esc(item.nama) + '</option>';
+    }).join('');
+    const match = regions.filter(function (item) { return item.nama === selectedProvince; })[0];
+    const cityOptions = match && Array.isArray(match.kabupatenKota) ? match.kabupatenKota : [];
+    return '<div class="form-row cols-2 ov-region-fields">' +
+      '<div class="field"><label for="' + prefix + '-provinsi">Provinsi</label>' +
+        '<select class="input" id="' + prefix + '-provinsi" data-region-province><option value="">Pilih provinsi</option>' +
+        provinceOptions + '</select><small class="ov-field-error" data-error-for="' + prefix + '-provinsi" aria-live="polite"></small></div>' +
+      '<div class="field"><label for="' + prefix + '-kabupaten">Kabupaten/Kota</label>' +
+        '<select class="input" id="' + prefix + '-kabupaten" data-region-city><option value="">Pilih kabupaten/kota</option>' +
+        cityOptions.map(function (name) {
+          return '<option value="' + esc(name) + '"' + (name === city ? ' selected' : '') + '>' + esc(name) + '</option>';
+        }).join('') + '</select><small class="ov-field-error" data-error-for="' + prefix + '-kabupaten" aria-live="polite"></small></div>' +
+      '</div>';
+  }
+
+  function renderPamfletField(prefix, imageUrl, create) {
+    const preview = imageUrl
+      ? '<img class="media-preview ov-pamflet-preview" data-pamflet-preview alt="Pratinjau pamflet" src="' + esc(imageUrl) + '">'
+      : '<img class="media-preview ov-pamflet-preview" data-pamflet-preview alt="Pratinjau pamflet" hidden>';
+    return '<div class="field ov-pamflet-field"><label for="' + prefix + '-pamflet-file">Pamflet (unggah, format potret)</label>' +
+      preview + '<input class="input" id="' + prefix + '-pamflet-file" type="file" accept="image/jpeg,image/png,image/webp">' +
+      '<small class="ov-field-error" data-error-for="' + prefix + '-pamflet-file" aria-live="polite"></small>' +
+      (create ? '<p class="hint">Pamflet dikirim ke Drive setelah event berhasil dibuat.</p>' :
+        '<button type="button" class="btn btn-outline" id="ov-upload-pamflet">Unggah Pamflet</button>') +
+      '</div>';
+  }
+
+  function renderOverviewFields(prefix, map, create, activeGrades, isSuperAdmin) {
+    const level = String(map.Tingkatan_Event || '');
+    const dateStart = String(map.Tanggal_Mulai || map.Tanggal || '');
+    const grades = activeGrades || [];
+    const gradeBoxes = JENJANG.map(function (j) {
+      return '<label class="ov-check"><input type="checkbox" name="' + prefix + '-jenjang" value="' + esc(j) + '"' +
+        (grades.indexOf(j) !== -1 ? ' checked' : '') + '> ' + esc(j) + '</label>';
+    }).join('');
+    const fields = '<fieldset class="ov-event-fieldset" data-event-fields' + (level ? '' : ' disabled') + '>' +
+      renderPamfletField(prefix, map.Pamflet_URL, create) +
+      '<div class="form-row cols-2">' +
+        '<div class="field"><label for="' + prefix + '-nama">Nama Event</label><input class="input" id="' + prefix + '-nama" value="' +
+          esc(map.Nama_Event || '') + '"><small class="ov-field-error" data-error-for="' + prefix + '-nama" aria-live="polite"></small></div>' +
+        '<div class="field"><label for="' + prefix + '-pj">Penyelenggara</label><input class="input" id="' + prefix + '-pj" value="' +
+          esc(map.Penanggungjawab_Event || '') + '"><small class="ov-field-error" data-error-for="' + prefix + '-pj" aria-live="polite"></small></div>' +
+        '<div class="field"><label for="' + prefix + '-instansi">Instansi</label><input class="input" id="' + prefix + '-instansi" value="' +
+          esc(map.Instansi_Penyelenggara_Event || '') + '"><small class="ov-field-error" data-error-for="' + prefix + '-instansi" aria-live="polite"></small></div>' +
+        '<div class="field"><label for="' + prefix + '-tanggal">Tanggal Pelaksanaan</label><input class="input" id="' + prefix + '-tanggal" type="date" value="' +
+          esc(dateStart) + '"><small class="ov-field-error" data-error-for="' + prefix + '-tanggal" aria-live="polite"></small></div>' +
+      '</div>' +
+      '<div class="field"><span class="hint">Tingkatan Peserta</span><div class="ov-checks">' + gradeBoxes + '</div>' +
+        '<small class="ov-field-error" data-error-for="' + prefix + '-jenjang" aria-live="polite"></small></div>' +
+      '<section class="ov-location-section"><h3 class="ov-sub">LOKASI</h3>' +
+        '<p class="hint">Pilih wilayah sesuai tingkatan event yang telah ditentukan.</p>' +
+        '<div class="form-row cols-2">' +
+          '<div class="field"><label for="' + prefix + '-venue">Venue</label><input class="input" id="' + prefix + '-venue" value="' + esc(map.Venue || '') + '">' +
+            '<small class="ov-field-error" data-error-for="' + prefix + '-venue" aria-live="polite"></small></div>' +
+          renderRegionFields(prefix, map.Provinsi, map.Kabupaten_Kota) +
+          '<div class="field"><label for="' + prefix + '-lokasi">Lokasi (alamat atau tautan peta)</label><input class="input" id="' + prefix + '-lokasi" value="' + esc(map.Lokasi || '') + '"></div>' +
+          '<div class="field"><label for="' + prefix + '-tanggal-mulai">Tanggal Mulai</label><input class="input" id="' + prefix + '-tanggal-mulai" type="date" value="' + esc(dateStart) + '">' +
+            '<small class="ov-field-error" data-error-for="' + prefix + '-tanggal-mulai" aria-live="polite"></small></div>' +
+          '<div class="field"><label for="' + prefix + '-tanggal-selesai">Tanggal Selesai</label><input class="input" id="' + prefix + '-tanggal-selesai" type="date" value="' +
+            esc(map.Tanggal_Selesai || '') + '"><small class="ov-field-error" data-error-for="' + prefix + '-tanggal-selesai" aria-live="polite"></small></div>' +
+        '</div></section>' +
+      (create ? '<div class="form-row cols-2">' +
+        '<div class="field"><label for="ov-new-kode">Kode Event</label><input class="input" id="ov-new-kode" maxlength="20" placeholder="Contoh: LKBB2026">' +
+          '<small class="ov-field-error" data-error-for="ov-new-kode" aria-live="polite"></small></div>' +
+        (isSuperAdmin
+          ? '<div class="field"><label for="ov-new-owner">Pemilik Event</label><select class="input" id="ov-new-owner" required><option value="">Memuat akun Penyelenggara…</option></select>' +
+            '<small class="ov-field-error" data-error-for="ov-new-owner" aria-live="polite"></small></div>'
+          : '<p class="hint">Event baru akan dimiliki oleh akun Penyelenggara Anda.</p>') +
+      '</div>' : '') +
+      '<div class="card-actions"><button class="btn btn-navy" type="submit" id="' + prefix + '-save-event">' +
+        (create ? 'Buat Event' : 'Simpan Overview') + '</button></div>' +
+      '</fieldset>';
+    return renderTierRadios(prefix, level) + fields;
   }
 
   function compressImage(file, maxEdge) {
@@ -194,29 +292,14 @@
     ];
   }
 
-  function renderCreateCard(isSuper) {
-    if (!isSuper) return '';
-    const boxes = JENJANG.map(function (j) {
-      const checked = (j === 'SMP/MTs' || j === 'SMA/SMK/MA') ? ' checked' : '';
-      return '<label class="ov-check"><input type="checkbox" name="ov-new-jenjang" value="' + esc(j) + '"' + checked + '> ' + esc(j) + '</label>';
-    }).join('');
+  function renderCreateCard(isSuper, isOrganizer) {
+    if (!isSuper && !isOrganizer) return '';
     return '<section class="card">' +
-      '<div class="card-title"><h2>Event Baru</h2><span class="badge badge-steel">Super Admin</span></div>' +
-      '<p class="hint">Membuat spreadsheet event, folder Drive, dan akun Penyelenggara awal.</p>' +
+      '<div class="section-head"><div class="section-head-copy"><span class="eyebrow">' +
+        (isSuper ? 'SUPER ADMIN' : 'PENYELENGGARA') + '</span><h2 class="display">Event Baru</h2></div></div>' +
+      '<p class="hint">Membuat spreadsheet dan folder Drive untuk event. Akun Penyelenggara tetap dikelola secara global.</p>' +
       '<form id="ov-create-form">' +
-        '<div class="form-row cols-2">' +
-          '<div class="field"><label for="ov-new-kode">Kode Event</label><input class="input" id="ov-new-kode" maxlength="20" required placeholder="Contoh: LKBB2026"></div>' +
-          '<div class="field"><label for="ov-new-nama">Nama Lomba</label><input class="input" id="ov-new-nama" required></div>' +
-          '<div class="field"><label for="ov-new-pj">Penanggung Jawab</label><input class="input" id="ov-new-pj" required></div>' +
-          '<div class="field"><label for="ov-new-instansi">Instansi</label><input class="input" id="ov-new-instansi" required></div>' +
-          '<div class="field"><label for="ov-new-venue">Venue</label><input class="input" id="ov-new-venue"></div>' +
-          '<div class="field"><label for="ov-new-tanggal">Tanggal</label><input class="input" id="ov-new-tanggal" type="date" required></div>' +
-          '<div class="field"><label for="ov-new-user">Username Penyelenggara</label><input class="input" id="ov-new-user" required value="panitia"></div>' +
-          '<div class="field"><label for="ov-new-nama-user">Nama Penyelenggara</label><input class="input" id="ov-new-nama-user" required value="Penyelenggara Utama"></div>' +
-          '<div class="field"><label for="ov-new-pin">PIN Penyelenggara</label><input class="input" id="ov-new-pin" type="password" inputmode="numeric" minlength="4" maxlength="6" pattern="[0-9]{4,6}" required></div>' +
-        '</div>' +
-        '<div class="field"><span class="hint">Divisi jenjang awal</span><div class="ov-checks">' + boxes + '</div></div>' +
-        '<div class="card-actions"><button class="btn btn-navy" type="submit">Buat Event</button></div>' +
+        renderOverviewFields('ov-new', {}, true, ['SMP/MTs', 'SMA/SMK/MA'], isSuper) +
       '</form></section>';
   }
 
@@ -241,6 +324,7 @@
     const map = ov(ctx);
     const kode = ctx.kodeEvent || '';
     const isSuper = ctx.peran === 'SUPERADMIN';
+    const isOrganizer = ctx.peran === 'PENYELENGGARA';
     const frozen = isFrozen(map);
     const aktif = jenjangAktif(map);
     const status = STATUS_LIST.indexOf(String(map.Status || '')) !== -1 ? String(map.Status) : 'Persiapan';
@@ -248,12 +332,6 @@
     const siap = checks.filter(function (c) { return c.ok; }).length;
     const link = kode ? liveScoreHref(kode) : '';
     const logo = String(map.Logo_URL || '').trim();
-    const pamflet = String(map.Pamflet_URL || '').trim();
-
-    const jenjangBoxes = JENJANG.map(function (j) {
-      const checked = aktif.indexOf(j) !== -1 ? ' checked' : '';
-      return '<label class="ov-check"><input type="checkbox" name="ov-jenjang" value="' + esc(j) + '"' + checked + '> ' + esc(j) + '</label>';
-    }).join('');
 
     const steps = STATUS_LIST.map(function (s) {
       return '<button type="button" class="ov-step' + (s === status ? ' active' : '') + '" data-status="' + esc(s) + '">' + esc(s) + '</button>';
@@ -263,44 +341,34 @@
       return '<li class="check-item ' + (c.ok ? 'ok' : 'miss') + '"><b>' + (c.ok ? 'Siap' : 'Belum') + '</b><span>' + esc(c.label) + '</span></li>';
     }).join('');
 
-    panel.innerHTML = '<div class="stack">' +
-      renderCreateCard(isSuper) +
-      (kode ? '' : '<section class="card"><p class="hint">Pilih event pada daftar di atas, atau buat event baru bila Anda Super Admin.</p></section>') +
+    panel.innerHTML = '<div class="section-head dashboard-section-head"><div class="section-head-copy">' +
+      '<span class="eyebrow">OVERVIEW LOMBA</span><h2 class="display">OVERVIEW LOMBA</h2></div></div>' +
+      '<div class="stack">' +
+      renderCreateCard(isSuper, isOrganizer) +
+      (kode ? '' : '<section class="card"><p class="hint">Pilih event pada daftar di atas, atau buat event baru.</p></section>') +
       '<section class="card"' + (kode ? '' : ' hidden') + '>' +
-        '<div class="card-title"><h2>Identitas Lomba</h2><span class="badge badge-steel">' + esc(kode || '-') + '</span></div>' +
+        '<div class="card-title"><h2>Identitas Event</h2><span class="badge badge-steel">' + esc(kode || '-') + '</span></div>' +
         '<form id="ov-identity-form">' +
-          '<div class="form-row cols-2">' +
-            '<div class="field"><label for="ov-nama">Nama Lomba</label><input class="input" id="ov-nama" required value="' + esc(map.Nama_Event || '') + '"></div>' +
-            '<div class="field"><label for="ov-pj">Penanggung Jawab</label><input class="input" id="ov-pj" required value="' + esc(map.Penanggungjawab_Event || '') + '"></div>' +
-            '<div class="field"><label for="ov-instansi">Instansi Penyelenggara</label><input class="input" id="ov-instansi" required value="' + esc(map.Instansi_Penyelenggara_Event || '') + '"></div>' +
-            '<div class="field"><label for="ov-venue">Venue</label><input class="input" id="ov-venue" value="' + esc(map.Venue || '') + '"></div>' +
-            '<div class="field"><label for="ov-tanggal">Tanggal</label><input class="input" id="ov-tanggal" type="date" required value="' + esc(map.Tanggal || '') + '"></div>' +
-          '</div>' +
-          '<div class="field"><span class="hint">Divisi jenjang yang ditampilkan</span><div class="ov-checks">' + jenjangBoxes + '</div></div>' +
-          '<div class="card-actions"><button class="btn" type="submit" id="ov-save-identity">Simpan Identitas</button></div>' +
+          renderOverviewFields('ov', map, false, aktif) +
         '</form>' +
       '</section>' +
-      '<section class="card"' + (kode ? '' : ' hidden') + '>' +
-        '<div class="card-title"><h2>Logo dan Pamflet</h2></div>' +
+      '<section class="card" data-event-tier-dependent' + (kode ? '' : ' hidden') + '>' +
+        '<div class="card-title"><h2>Logo Penyelenggara</h2></div>' +
         '<div class="media-grid">' +
           '<div class="field"><label for="ov-logo-file">Logo Penyelenggara</label>' +
             (logo ? '<img class="media-preview" alt="Pratinjau logo" src="' + esc(logo) + '">' : '<p class="hint">Belum ada logo.</p>') +
             '<input class="input" id="ov-logo-file" type="file" accept="image/jpeg,image/png,image/webp">' +
             '<button type="button" class="btn btn-outline" id="ov-upload-logo">Unggah Logo</button></div>' +
-          '<div class="field"><label for="ov-pamflet-file">Pamflet Lomba</label>' +
-            (pamflet ? '<img class="media-preview" alt="Pratinjau pamflet" src="' + esc(pamflet) + '">' : '<p class="hint">Belum ada pamflet.</p>') +
-            '<input class="input" id="ov-pamflet-file" type="file" accept="image/jpeg,image/png,image/webp">' +
-            '<button type="button" class="btn btn-outline" id="ov-upload-pamflet">Unggah Pamflet</button></div>' +
         '</div>' +
         '<p class="hint">Gambar dikompres di peramban lalu dikirim sebagai base64. Batas setelah kompresi 700 KB.</p>' +
       '</section>' +
-      '<section class="card"' + (kode ? '' : ' hidden') + '>' +
+      '<section class="card" data-event-tier-dependent' + (kode ? '' : ' hidden') + '>' +
         '<div class="card-title"><h2>Dewan Juri</h2><button type="button" class="btn btn-sm btn-outline" id="ov-juri-add">Tambah Juri</button></div>' +
         '<p class="hint">Nama dan status aktif dicatat di sini. Username serta PIN diatur pada tab Peserta dan Petugas. Juri yang sudah punya akun tidak dihapus, hanya dapat dinonaktifkan.</p>' +
         '<div id="ov-juri-list">' + renderJuriRows(readJuri(ctx)) + '</div>' +
         '<div class="card-actions"><button type="button" class="btn" id="ov-save-juri">Simpan Dewan Juri</button></div>' +
       '</section>' +
-      '<section class="card"' + (kode ? '' : ' hidden') + '>' +
+      '<section class="card" data-event-tier-dependent' + (kode ? '' : ' hidden') + '>' +
         '<div class="card-title"><h2>Klasemen Publik</h2></div>' +
         '<div class="seg" role="group" aria-label="Mode klasemen publik">' +
           '<button type="button" class="ov-freeze' + (frozen ? '' : ' active') + '" data-freeze="0">Live Rank</button>' +
@@ -310,7 +378,7 @@
         '<h3 class="ov-sub">Siklus Event</h3>' +
         '<div class="ov-steps">' + steps + '</div>' +
       '</section>' +
-      '<section class="card"' + (kode ? '' : ' hidden') + '>' +
+      '<section class="card" data-event-tier-dependent' + (kode ? '' : ' hidden') + '>' +
         '<div class="card-title"><h2>Checklist Kesiapan</h2><span class="badge ' + (siap === checks.length ? 'badge-emerald' : 'badge-amber') + '">' + siap + '/' + checks.length + '</span></div>' +
         '<ul class="check-list">' + checkHtml + '</ul>' +
         '<div class="field mt-2"><label for="ov-live-link">Tautan Live Score</label>' +
@@ -319,6 +387,157 @@
         '<button type="button" class="btn btn-outline" id="ov-copy-link">Salin Tautan Live Score</button>' +
       '</section>' +
     '</div>';
+  }
+
+  function showFieldError(panel, id, message) {
+    const error = panel.querySelector('[data-error-for="' + id + '"]');
+    if (error) error.textContent = message || '';
+    const input = panel.querySelector('#' + id);
+    if (input) {
+      if (message) input.setAttribute('aria-invalid', 'true');
+      else input.removeAttribute('aria-invalid');
+    }
+  }
+
+  function selectedTier(panel, prefix) {
+    const selected = panel.querySelector('input[name="' + prefix + '-level"]:checked');
+    return selected ? selected.value : '';
+  }
+
+  function selectedRegion(panel, prefix) {
+    return {
+      province: (panel.querySelector('#' + prefix + '-provinsi') || {}).value || '',
+      city: (panel.querySelector('#' + prefix + '-kabupaten') || {}).value || ''
+    };
+  }
+
+  function validateOverviewForm(panel, prefix, create) {
+    let valid = true;
+    const tier = selectedTier(panel, prefix);
+    const region = selectedRegion(panel, prefix);
+    const check = function (id, message) {
+      showFieldError(panel, id, message);
+      if (message) valid = false;
+    };
+    if (TINGKATAN_EVENT.indexOf(tier) === -1) {
+      const hint = panel.querySelector('#' + (create ? 'ov-new' : 'ov') + '-tier-hint');
+      if (hint) hint.hidden = false;
+      const firstTier = panel.querySelector('input[name="' + prefix + '-level"]');
+      if (firstTier) firstTier.focus();
+      return false;
+    }
+    check(prefix + '-provinsi', tier !== 'Nasional' && !region.province ? 'Pilih provinsi.' : '');
+    check(prefix + '-kabupaten', tier === 'Kabupaten' && !region.city ? 'Pilih kabupaten/kota.' : '');
+    check(prefix + '-nama', panel.querySelector('#' + prefix + '-nama').value.trim() ? '' : 'Nama event wajib diisi.');
+    check(prefix + '-pj', panel.querySelector('#' + prefix + '-pj').value.trim() ? '' : 'Penyelenggara wajib diisi.');
+    check(prefix + '-instansi', panel.querySelector('#' + prefix + '-instansi').value.trim() ? '' : 'Instansi wajib diisi.');
+    check(prefix + '-tanggal', panel.querySelector('#' + prefix + '-tanggal').value ? '' : 'Tanggal pelaksanaan wajib diisi.');
+    const grades = checkedJenjang(panel, prefix + '-jenjang');
+    check(prefix + '-jenjang', grades.length ? '' : 'Pilih minimal satu tingkatan peserta.');
+    const start = panel.querySelector('#' + prefix + '-tanggal-mulai').value;
+    const end = panel.querySelector('#' + prefix + '-tanggal-selesai').value;
+    check(prefix + '-tanggal-mulai', start ? '' : 'Tanggal mulai wajib diisi.');
+    check(prefix + '-tanggal-selesai', start && end && end < start ? 'Tanggal selesai tidak boleh sebelum tanggal mulai.' : '');
+    if (create) {
+      const code = panel.querySelector('#ov-new-kode').value.trim();
+      check('ov-new-kode', code ? '' : 'Kode event wajib diisi.');
+      const owner = panel.querySelector('#ov-new-owner');
+      if (owner) check('ov-new-owner', owner.value ? '' : 'Pilih akun Penyelenggara aktif sebagai pemilik event.');
+    }
+    if (valid) {
+      const tierHint = panel.querySelector('#' + prefix + '-tier-hint');
+      if (tierHint) tierHint.hidden = true;
+    }
+    return valid;
+  }
+
+  function loadImageFile(file) {
+    return new Promise(function (resolve, reject) {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = function () {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = function () {
+        URL.revokeObjectURL(url);
+        reject(new Error('Berkas gambar tidak dapat dibaca.'));
+      };
+      img.src = url;
+    });
+  }
+
+  function bindOverviewForm(panel, prefix) {
+    const form = panel.querySelector(prefix === 'ov-new' ? '#ov-create-form' : '#ov-identity-form');
+    if (!form) return;
+    const fields = form.querySelector('[data-event-fields]');
+    const tierRadios = Array.from(form.querySelectorAll('input[name="' + prefix + '-level"]'));
+    tierRadios.forEach(function (radio) {
+      radio.addEventListener('change', function () {
+        const hint = form.querySelector('.ov-tier-hint');
+        if (hint) hint.hidden = true;
+        if (fields) fields.disabled = false;
+        if (prefix === 'ov') syncTierDependentControls(panel);
+        const city = form.querySelector('[data-region-city]');
+        if (city && !radio.checked) city.value = '';
+      });
+    });
+    const province = form.querySelector('[data-region-province]');
+    const city = form.querySelector('[data-region-city]');
+    if (province && city) {
+      province.addEventListener('change', function () {
+        const current = city.value;
+        const region = regionData().filter(function (item) { return item.nama === province.value; })[0];
+        city.innerHTML = '<option value="">Pilih kabupaten/kota</option>' +
+          ((region && region.kabupatenKota) || []).map(function (name) {
+            return '<option value="' + esc(name) + '"' + (name === current ? ' selected' : '') + '>' + esc(name) + '</option>';
+          }).join('');
+        if (city.value !== current) city.value = '';
+      });
+    }
+    const date = form.querySelector('#' + prefix + '-tanggal');
+    const start = form.querySelector('#' + prefix + '-tanggal-mulai');
+    if (date && start) {
+      date.addEventListener('change', function () { start.value = date.value; });
+      start.addEventListener('change', function () { date.value = start.value; });
+    }
+    const pamphlet = form.querySelector('#' + prefix + '-pamflet-file');
+    if (pamphlet) {
+      pamphlet.addEventListener('change', async function () {
+        const file = pamphlet.files && pamphlet.files[0];
+        const errorId = prefix + '-pamflet-file';
+        showFieldError(panel, errorId, '');
+        if (!file) return;
+        try {
+          const img = await loadImageFile(file);
+          if (img.width >= img.height) {
+            showFieldError(panel, errorId, 'Pamflet harus berformat potret (tinggi harus lebih besar daripada lebar).');
+            pamphlet.value = '';
+            return;
+          }
+          const preview = form.querySelector('[data-pamflet-preview]');
+          if (preview) {
+            if (preview.dataset.objectUrl) URL.revokeObjectURL(preview.dataset.objectUrl);
+            const url = URL.createObjectURL(file);
+            preview.dataset.objectUrl = url;
+            preview.src = url;
+            preview.hidden = false;
+          }
+        } catch (error) {
+          showFieldError(panel, errorId, error.message || 'Berkas gambar tidak dapat dibaca.');
+          pamphlet.value = '';
+        }
+      });
+    }
+  }
+
+  function syncTierDependentControls(panel) {
+    const enabled = Boolean(selectedTier(panel, 'ov'));
+    panel.querySelectorAll('[data-event-tier-dependent]').forEach(function (section) {
+      section.querySelectorAll('button, input, select, textarea').forEach(function (control) {
+        control.disabled = !enabled;
+      });
+    });
   }
 
   function collectJuri(panel) {
@@ -363,35 +582,90 @@
     await alertBox(true, okText);
   }
 
+  function collectOverviewPayload(panel, prefix) {
+    const region = selectedRegion(panel, prefix);
+    const jenjang = checkedJenjang(panel, prefix + '-jenjang');
+    const tanggalMulai = panel.querySelector('#' + prefix + '-tanggal-mulai').value;
+    return {
+      tingkatanEvent: selectedTier(panel, prefix),
+      provinsi: region.province,
+      kabupatenKota: region.city,
+      namaEvent: panel.querySelector('#' + prefix + '-nama').value.trim(),
+      penanggungjawab: panel.querySelector('#' + prefix + '-pj').value.trim(),
+      instansi: panel.querySelector('#' + prefix + '-instansi').value.trim(),
+      tanggal: tanggalMulai,
+      tanggalMulai: tanggalMulai,
+      tanggalSelesai: panel.querySelector('#' + prefix + '-tanggal-selesai').value,
+      lokasi: panel.querySelector('#' + prefix + '-lokasi').value.trim(),
+      venue: panel.querySelector('#' + prefix + '-venue').value.trim(),
+      jenjangAktif: jenjang
+    };
+  }
+
   function bind(panel, ctx) {
+    bindOverviewForm(panel, 'ov');
+    bindOverviewForm(panel, 'ov-new');
+    syncTierDependentControls(panel);
     const createForm = panel.querySelector('#ov-create-form');
     if (createForm) {
+      const ownerSelect = createForm.querySelector('#ov-new-owner');
+      if (ownerSelect) {
+        global.RekapApi.post('listOrganizerAccounts', {}).then(function (res) {
+          if (!res || !res.ok || !res.data || !Array.isArray(res.data.accounts)) {
+            ownerSelect.innerHTML = '<option value="">Akun Penyelenggara gagal dimuat</option>';
+            return;
+          }
+          const accounts = res.data.accounts.filter(function (account) {
+            return String(account.status || '').toUpperCase() !== 'NONAKTIF';
+          });
+          ownerSelect.innerHTML = '<option value="">Pilih pemilik event</option>' +
+            accounts.map(function (account) {
+              return '<option value="' + esc(account.username) + '">' +
+                esc(account.nama + ' (' + account.username + ')') + '</option>';
+            }).join('');
+        }).catch(function () {
+          ownerSelect.innerHTML = '<option value="">Akun Penyelenggara gagal dimuat</option>';
+        });
+      }
       createForm.addEventListener('submit', async function (ev) {
         ev.preventDefault();
-        const pin = panel.querySelector('#ov-new-pin').value.trim();
-        if (!/^\d{4,6}$/.test(pin)) {
-          await alertBox(false, 'PIN Penyelenggara harus terdiri dari 4 sampai 6 digit.');
-          return;
-        }
-        const jenjang = checkedJenjang(panel, 'ov-new-jenjang');
-        if (!jenjang.length) {
-          await alertBox(false, 'Pilih minimal satu divisi jenjang.');
-          return;
+        if (!validateOverviewForm(panel, 'ov-new', true)) return;
+        const eventData = collectOverviewPayload(panel, 'ov-new');
+        const pamphletFile = panel.querySelector('#ov-new-pamflet-file').files[0] || null;
+        if (pamphletFile) {
+          if (!/^image\/(jpeg|png|webp)$/i.test(pamphletFile.type) || pamphletFile.size > 8 * 1024 * 1024) {
+            showFieldError(panel, 'ov-new-pamflet-file', 'Pilih gambar JPG, PNG, atau WEBP dengan ukuran maksimal 8 MB.');
+            return;
+          }
+          try {
+            const image = await loadImageFile(pamphletFile);
+            if (image.width >= image.height) {
+              showFieldError(panel, 'ov-new-pamflet-file', 'Pamflet harus berformat potret (tinggi harus lebih besar daripada lebar).');
+              return;
+            }
+          } catch (error) {
+            showFieldError(panel, 'ov-new-pamflet-file', error.message || 'Berkas gambar tidak dapat dibaca.');
+            return;
+          }
         }
         const btn = createForm.querySelector('button[type="submit"]');
         btn.disabled = true;
         const res = await postAction('createEvent', {
           kodeEvent: panel.querySelector('#ov-new-kode').value.trim(),
-          namaEvent: panel.querySelector('#ov-new-nama').value.trim(),
-          penanggungjawab: panel.querySelector('#ov-new-pj').value.trim(),
-          instansi: panel.querySelector('#ov-new-instansi').value.trim(),
-          venue: panel.querySelector('#ov-new-venue').value.trim(),
-          tanggal: panel.querySelector('#ov-new-tanggal').value,
+          namaEvent: eventData.namaEvent,
+          penanggungjawab: eventData.penanggungjawab,
+          instansi: eventData.instansi,
+          venue: eventData.venue,
+          lokasi: eventData.lokasi,
+          tanggal: eventData.tanggal,
+          tanggalMulai: eventData.tanggalMulai,
+          tanggalSelesai: eventData.tanggalSelesai,
+          tingkatanEvent: eventData.tingkatanEvent,
+          provinsi: eventData.provinsi,
+          kabupatenKota: eventData.kabupatenKota,
           status: 'Persiapan',
-          jenjangAktif: jenjang,
-          penyelenggaraUsername: panel.querySelector('#ov-new-user').value.trim(),
-          penyelenggaraNama: panel.querySelector('#ov-new-nama-user').value.trim(),
-          penyelenggaraPin: pin
+          jenjangAktif: eventData.jenjangAktif,
+          pemilikUsername: (panel.querySelector('#ov-new-owner') || {}).value || ''
         });
         btn.disabled = false;
         if (!res || !res.ok) {
@@ -405,7 +679,16 @@
             namaEvent: res.data.namaEvent || kode
           });
         }
-        await alertBox(true, 'Event berhasil dibuat.');
+        if (pamphletFile && kode) {
+          try {
+            await upload('pamflet', 'ov-new', kode, false);
+            await alertBox(true, 'Event dan pamflet berhasil disimpan.');
+          } catch (error) {
+            await alertBox(false, 'Event berhasil dibuat, tetapi pamflet gagal diunggah: ' +
+              (error.message || 'unggahan gagal.'));
+          }
+        }
+        if (!pamphletFile) await alertBox(true, 'Event berhasil dibuat.');
         if (kode && typeof ctx.selectEvent === 'function') await ctx.selectEvent(kode);
       });
     }
@@ -414,49 +697,62 @@
     if (identityForm) {
       identityForm.addEventListener('submit', async function (ev) {
         ev.preventDefault();
-        const jenjang = checkedJenjang(panel, 'ov-jenjang');
-        if (!jenjang.length) {
-          await alertBox(false, 'Pilih minimal satu divisi jenjang.');
-          return;
-        }
-        const btn = panel.querySelector('#ov-save-identity');
+        if (!validateOverviewForm(panel, 'ov', false)) return;
+        const eventData = collectOverviewPayload(panel, 'ov');
+        const btn = panel.querySelector('#ov-save-event');
         btn.disabled = true;
         const res = await postAction('updateOverview', {
           kodeEvent: ctx.kodeEvent,
-          namaEvent: panel.querySelector('#ov-nama').value.trim(),
-          penanggungjawab: panel.querySelector('#ov-pj').value.trim(),
-          instansi: panel.querySelector('#ov-instansi').value.trim(),
-          venue: panel.querySelector('#ov-venue').value.trim(),
-          tanggal: panel.querySelector('#ov-tanggal').value,
-          jenjangAktif: jenjang,
+          namaEvent: eventData.namaEvent,
+          penanggungjawab: eventData.penanggungjawab,
+          instansi: eventData.instansi,
+          venue: eventData.venue,
+          lokasi: eventData.lokasi,
+          tanggal: eventData.tanggal,
+          tanggalMulai: eventData.tanggalMulai,
+          tanggalSelesai: eventData.tanggalSelesai,
+          tingkatanEvent: eventData.tingkatanEvent,
+          provinsi: eventData.provinsi,
+          kabupatenKota: eventData.kabupatenKota,
+          jenjangAktif: eventData.jenjangAktif,
           alasan: 'Simpan identitas dan jenjang aktif'
         });
         btn.disabled = false;
-        await afterWrite(ctx, res, 'Identitas lomba tersimpan dan akan tampil di halaman publik.');
+        await afterWrite(ctx, res, 'Overview event tersimpan dan akan tampil di halaman publik.');
       });
     }
 
-    async function upload(kind) {
-      const input = panel.querySelector(kind === 'logo' ? '#ov-logo-file' : '#ov-pamflet-file');
+    async function upload(kind, prefix, kodeEvent, showSuccess) {
+      const filePrefix = prefix || 'ov';
+      const input = panel.querySelector(kind === 'logo' ? '#ov-logo-file' : '#' + filePrefix + '-pamflet-file');
       const file = input && input.files && input.files[0];
       if (!file) {
-        await alertBox(false, 'Pilih berkas gambar terlebih dahulu.');
-        return;
+        throw new Error('Pilih berkas gambar terlebih dahulu.');
       }
       const btn = panel.querySelector(kind === 'logo' ? '#ov-upload-logo' : '#ov-upload-pamflet');
-      btn.disabled = true;
+      if (btn) btn.disabled = true;
       try {
-        const blob = await compressImage(file, kind === 'logo' ? 640 : 1280);
+        if (kind === 'pamflet') {
+          const image = await loadImageFile(file);
+          if (image.width >= image.height) {
+            showFieldError(panel, filePrefix + '-pamflet-file', 'Pamflet harus berformat potret (tinggi harus lebih besar daripada lebar).');
+            throw new Error('Pamflet landscape ditolak. Pilih gambar potret.');
+          }
+        }
+        const blob = await compressImage(file, kind === 'logo' ? 640 : 1400);
         const base64 = await blobToBase64(blob);
         const res = await postAction('uploadFile', {
-          kodeEvent: ctx.kodeEvent,
+          kodeEvent: kodeEvent || ctx.kodeEvent,
           kind: kind,
           mimeType: 'image/jpeg',
           base64: base64
         });
-        await afterWrite(ctx, res, (kind === 'logo' ? 'Logo' : 'Pamflet') + ' berhasil diunggah.');
+        if (!res || !res.ok) throw new Error((res && res.error) || 'Gagal mengunggah berkas.');
+        if (showSuccess !== false) await afterWrite(ctx, res, (kind === 'logo' ? 'Logo' : 'Pamflet') + ' berhasil diunggah.');
+        return res;
       } catch (err) {
-        await alertBox(false, err && err.message ? err.message : 'Gagal mengunggah berkas.');
+        if (showSuccess !== false) await alertBox(false, err && err.message ? err.message : 'Gagal mengunggah berkas.');
+        throw err;
       } finally {
         if (btn) btn.disabled = false;
       }
@@ -464,8 +760,12 @@
 
     const logoBtn = panel.querySelector('#ov-upload-logo');
     const pamfletBtn = panel.querySelector('#ov-upload-pamflet');
-    if (logoBtn) logoBtn.addEventListener('click', function () { upload('logo'); });
-    if (pamfletBtn) pamfletBtn.addEventListener('click', function () { upload('pamflet'); });
+    if (logoBtn) logoBtn.addEventListener('click', function () {
+      upload('logo', 'ov', ctx.kodeEvent, true).catch(function () {});
+    });
+    if (pamfletBtn) pamfletBtn.addEventListener('click', function () {
+      upload('pamflet', 'ov', ctx.kodeEvent, true).catch(function () {});
+    });
 
     const juriList = panel.querySelector('#ov-juri-list');
     const addBtn = panel.querySelector('#ov-juri-add');

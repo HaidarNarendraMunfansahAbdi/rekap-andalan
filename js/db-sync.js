@@ -238,8 +238,17 @@
   /** Mengambil daftar item antrean tertunda secara berurutan FIFO (berdasarkan seq). */
   function getSortedPendingItems() {
     const list = [];
+    const session = global.RekapAuth && typeof global.RekapAuth.getSession === 'function'
+      ? global.RekapAuth.getSession()
+      : null;
     memQueue.forEach(function (item) {
-      if (item.status !== 'failed') list.push(item);
+      if (item.status === 'failed') return;
+      const payload = item.payload || {};
+      if ((payload.clientRole === 'JURI' || payload.clientRole === 'STOPWATCH') &&
+          (!session || session.peran !== payload.clientRole ||
+            String(session.username || '').toLowerCase() !==
+              String(payload.clientUsername || '').toLowerCase())) return;
+      list.push(item);
     });
     list.sort(function (a, b) { return a.seq - b.seq; });
     return list;

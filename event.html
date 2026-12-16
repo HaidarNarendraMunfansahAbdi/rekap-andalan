@@ -1,0 +1,118 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Event — Rekap Andalan</title>
+<meta name="description" content="Informasi event publik, peserta, linimasa, dan klasemen sementara Rekap Andalan.">
+<meta name="theme-color" content="#F7F9FC">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body class="event-page">
+
+<header class="topbar public-header">
+  <div class="container public-header-inner">
+    <a href="index.html#hero" class="brand">
+      <img data-brand-logo alt="Logo Rekap Andalan" class="brand-logo-img">
+      <span class="brand-text">Rekap Andalan</span>
+    </a>
+    <nav class="pill-nav event-public-nav" aria-label="Navigasi event">
+      <a class="pill-nav-item active" href="index.html#event" aria-current="page">
+        <svg viewBox="0 0 24 24" aria-hidden="true"><path d="m15 18-6-6 6-6M9 12h12M3 4v16"/></svg>
+        <span>Kembali ke Event</span>
+      </a>
+    </nav>
+  </div>
+</header>
+
+<main class="container landing-main event-public-main">
+  <section id="event-not-found" class="event-not-found" hidden>
+    <span class="feature-icon" aria-hidden="true">RA</span>
+    <h1>Event tidak ditemukan</h1>
+    <p id="event-not-found-message">Periksa kembali tautan event atau pilih event dari halaman utama.</p>
+    <a class="btn-pill" href="index.html#event">Kembali ke Event</a>
+  </section>
+
+  <div id="event-public-content" hidden>
+    <section class="feature-panel event-identity-panel" aria-label="Identitas event">
+      <div class="feature-panel-grid">
+        <article class="feature-card feature-card--identity event-identity-card">
+          <div class="event-identity-heading">
+            <div class="feature-icon hero-logo-frame">
+              <img id="event-org-logo" class="hero-org-logo" alt="Logo Penyelenggara" hidden>
+              <span id="event-org-fallback" class="hero-org-fallback" aria-hidden="true">RA</span>
+            </div>
+            <div class="event-identity-title">
+              <span id="event-status" class="badge-status badge-status--persiapan">Persiapan</span>
+              <span class="eyebrow">EVENT TERPILIH</span>
+              <h1 id="event-name">Memuat informasi event…</h1>
+            </div>
+          </div>
+          <p><strong>Instansi</strong><br><span id="event-instansi">-</span></p>
+          <p><strong>Penanggung Jawab</strong><br><span id="event-pj">-</span></p>
+        </article>
+
+        <article class="feature-card feature-card--poster">
+          <div class="feature-poster-wrap">
+            <img id="event-pamflet" class="feature-poster" alt="Pamflet event" hidden>
+            <div id="event-pamflet-empty" class="feature-poster-empty">Pamflet event belum tersedia</div>
+          </div>
+        </article>
+
+        <article class="feature-card feature-card--wide feature-card--details">
+          <div class="hero-meta-item"><span class="lbl">Venue</span><span class="val" id="event-venue">-</span></div>
+          <div class="hero-meta-item"><span class="lbl">Lokasi</span><span class="val" id="event-location">-</span></div>
+          <div class="hero-meta-item"><span class="lbl">Tingkatan Event</span><span class="val" id="event-tier">-</span></div>
+          <div class="hero-meta-item"><span class="lbl">Tanggal Mulai</span><span class="val" id="event-start-date">-</span></div>
+          <div class="hero-meta-item"><span class="lbl">Tanggal Selesai</span><span class="val" id="event-end-date">-</span></div>
+        </article>
+      </div>
+    </section>
+
+    <section class="card timeline-card event-timeline-card" aria-label="Filter jenjang dan linimasa">
+      <div class="event-grade-heading">
+        <div><span class="eyebrow">DIVISI LOMBA</span><h2 class="display">Jenjang &amp; Linimasa</h2></div>
+        <span id="event-participant-count" class="badge badge-steel">0 Pasukan</span>
+      </div>
+      <div id="event-grade-filter" class="tab-strip jenjang-chips" role="group" aria-label="Filter Divisi Jenjang"></div>
+      <p id="event-grade-empty" class="jenjang-empty" hidden>Belum ada jenjang aktif pada event ini.</p>
+      <div class="timeline-head">
+        <span id="event-timeline-label" class="timeline-label">Memuat linimasa…</span>
+        <span id="event-timeline-sub" class="timeline-sub">0 Pasukan Terdaftar</span>
+      </div>
+      <div id="event-progress-wrap" class="progress-track" hidden><div id="event-progress-bar" class="progress-fill"></div></div>
+    </section>
+
+    <section class="card landing-table-card" id="event-standings" aria-label="Klasemen sementara">
+      <div class="card-title"><h2>Klasemen Sementara</h2><span id="event-standings-meta" class="badge badge-steel">Semua Jenjang</span></div>
+      <div id="event-freeze-message" class="freeze-box" hidden>Klasemen sementara sedang dibekukan oleh panitia hingga pengesahan resmi.</div>
+      <div id="event-standings-wrap" class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th class="sticky-left">Peringkat</th><th>No. Tampil</th><th>Jenjang</th><th>Nama Pasukan</th><th>Total Nilai</th></tr></thead>
+          <tbody id="event-standings-body"><tr><td colspan="5" class="empty">Memuat klasemen…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+
+    <section class="card landing-table-card" id="event-participants" aria-label="Daftar peserta">
+      <div class="card-title"><h2>Daftar Peserta</h2><span id="event-participants-count" class="badge badge-steel">0 Pasukan</span></div>
+      <div class="table-wrap">
+        <table class="tbl">
+          <thead><tr><th class="sticky-left">No. Tampil</th><th>Jenjang</th><th>Nama Pasukan</th><th>Asal Sekolah</th><th>Status</th></tr></thead>
+          <tbody id="event-participants-body"><tr><td colspan="5" class="empty">Memuat daftar peserta…</td></tr></tbody>
+        </table>
+      </div>
+    </section>
+  </div>
+</main>
+
+<footer class="app-footer"><b>Rekap Andalan</b> — Informasi publik event LKBB</footer>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/db-sync.js"></script>
+<script src="js/event.js"></script>
+</body>
+</html>

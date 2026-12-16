@@ -10,14 +10,25 @@
     teams: [],
     aspects: [],
     rubric: [],
+    tasks: [],
+    taskTabs: [],
+    rekapAspects: [],
+    rekapRubric: [],
     selectedTeam: '',
+    selectedJenjang: '',
     selectedAspect: '',
+    selectedTask: '',
     filterEmpty: false,
     drafts: Object.create(null),
     localSubmissions: Object.create(null),
     pendingByTeam: Object.create(null),
     serverLocked: Object.create(null),
+    serverOwners: Object.create(null),
+    finalized: Object.create(null),
     localLocked: Object.create(null),
+    editingTeams: Object.create(null),
+    penaltyDrafts: Object.create(null),
+    penaltyDraftWrites: Object.create(null),
     draftWrites: Object.create(null),
     pendingTransactions: Object.create(null),
     message: '',
@@ -39,10 +50,23 @@
     claim: null,
     editorScores: Object.create(null),
     editorAspect: '',
+    editorAspectCodes: [],
+    editorFormKey: '',
+    editorDrafts: Object.create(null),
+    editorBulkDrafts: Object.create(null),
     editorTeam: '',
     editorSlot: 1,
+    editorSource: 'KERTAS',
     timerTeam: '',
     message: ''
+  };
+  const CHOICE_COLOR_CLASSES = {
+    coral: 'choice-tone-coral',
+    amber: 'choice-tone-amber',
+    steel: 'choice-tone-steel',
+    teal: 'choice-tone-teal',
+    emerald: 'choice-tone-emerald',
+    navy: 'choice-tone-navy'
   };
 
   function esc(value) {
@@ -71,6 +95,17 @@
     return text.split(',').map(function (item) { return item.trim(); }).filter(Boolean);
   }
 
+  function parseJsonArray(value) {
+    if (Array.isArray(value)) return value;
+    if (!String(value || '').trim()) return [];
+    try {
+      const parsed = JSON.parse(String(value));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
   function gradeKey(value) {
     return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '');
   }
@@ -88,7 +123,7 @@
   }
 
   function submissionKey(ctx, jenjang, slot, noTampil) {
-    return ['juri-submission', ctx.kodeEvent, jenjang, slot, noTampil].join(':');
+    return ['juri-submission', ctx.kodeEvent, jenjang, slot, ctx.session.username, noTampil].join(':');
   }
 
   function parseNumber(value) {
@@ -105,6 +140,11 @@
     return Number.isFinite(number)
       ? new Intl.NumberFormat('id-ID', { maximumFractionDigits: 2 }).format(number)
       : '';
+  }
+
+  function formatDuration(seconds) {
+    const total = Math.max(0, Math.floor(Number(seconds) || 0));
+    return Math.floor(total / 60) + ':' + String(total % 60).padStart(2, '0');
   }
 
   function isSelectedValue(value, selected) {
@@ -134,17 +174,29 @@
 
   function assignedTeamLocks(ctx) {
     const lockMap = Object.create(null);
+    const ownerMap = Object.create(null);
+    const finalizedMap = Object.create(null);
     const roleContext = ctx.state.roleContext || {};
     (roleContext.lockedTeams || []).forEach(function (entry) {
-      if (String(entry.jenjang || '') === juriState.jenjang) {
-        lockMap[String(entry.noTampil || '')] = true;
+      const noTampil = String(entry.noTampil || '');
+      const jenjang = String(entry.jenjang || '');
+      ownerMap[jenjang + '|' + noTampil] = String(entry.username || '');
+      if (!juriState.jenjang || jenjang === juriState.jenjang) {
+        lockMap[noTampil] = true;
+        ownerMap[noTampil] = String(entry.username || '');
       }
     });
     (roleContext.finalizedTeams || []).forEach(function (entry) {
-      if (String(entry.jenjang || '') === juriState.jenjang) {
-        lockMap[String(entry.noTampil || '')] = true;
+      const noTampil = String(entry.noTampil || '');
+      const jenjang = String(entry.jenjang || '');
+      finalizedMap[jenjang + '|' + noTampil] = true;
+      if (!juriState.jenjang || jenjang === juriState.jenjang) {
+        lockMap[noTampil] = true;
+        finalizedMap[noTampil] = true;
       }
     });
+    juriState.serverOwners = ownerMap;
+    juriState.finalized = finalizedMap;
     return lockMap;
   }
 
@@ -158,7 +210,10 @@
     queue.forEach(function (entry) {
       const payload = entry.payload || {};
       if (entry.action !== 'submitJuriScores' || payload.kodeEvent !== ctx.kodeEvent ||
-          payload.jenjang !== jenjang || !teamSet[String(payload.noTampil || '')]) return;
+          payload.jenjang !== jenjang || !teamSet[String(payload.noTampil || '')] ||
+          (payload.clientRole === 'JURI' &&
+            String(payload.clientUsername || '').toLowerCase() !==
+              String(ctx.session.username || '').toLowerCase())) return;
       const noTampil = String(payload.noTampil);
       pending[noTampil] = entry;
       juriState.pendingTransactions[entry.transaction_id] = noTampil;
@@ -204,8 +259,18 @@
     return value === undefined || value === null || value === '';
   }
 
+  function juriEventLocked() {
+    const overview = juriState.ctx && juriState.ctx.state ? juriState.ctx.state.overview || {} : {};
+    const status = String(overview.Status_Validasi_Nilai || overview.Freeze_Nilai || '').trim().toUpperCase();
+    return ['TERVALIDASI', 'VALIDATED', 'FINAL', 'FREEZE', 'TRUE', 'LOCKED'].indexOf(status) !== -1;
+  }
+
   function teamStatus(noTampil) {
-    if (juriState.serverLocked[noTampil]) return { text: 'Terkunci • Terkirim', className: 'badge-emerald' };
+    if (juriState.serverLocked[noTampil]) {
+      return juriState.serverOwners[noTampil] === String((juriState.ctx.session || {}).username || '')
+        ? { text: 'Terkirim • dapat diubah', className: 'badge-emerald' }
+        : { text: 'Terkunci • Terkirim', className: 'badge-emerald' };
+    }
     const pending = juriState.pendingByTeam[noTampil];
     if (pending) {
       return pending.status === 'failed'
@@ -220,8 +285,25 @@
   }
 
   function teamIsLocked(noTampil) {
-    return Boolean(juriState.serverLocked[noTampil] || juriState.pendingByTeam[noTampil] ||
+    const username = juriState.ctx && juriState.ctx.session
+      ? String(juriState.ctx.session.username || '')
+      : '';
+    const ownSubmission = juriState.serverLocked[noTampil] &&
+      juriState.serverOwners[noTampil] === username;
+    return Boolean(juriEventLocked() || (juriState.serverLocked[noTampil] &&
+        (!ownSubmission || !juriState.editingTeams[noTampil] || juriState.finalized[noTampil])) ||
+      juriState.pendingByTeam[noTampil] ||
       juriState.localLocked[noTampil] || juriState.claimBlockedTeam === noTampil);
+  }
+
+  function canReviseTeam(noTampil) {
+    const username = juriState.ctx && juriState.ctx.session
+      ? String(juriState.ctx.session.username || '')
+      : '';
+    return Boolean(juriState.serverLocked[noTampil] &&
+      juriState.serverOwners[noTampil] === username &&
+      !juriEventLocked() && !juriState.finalized[noTampil] && !juriState.pendingByTeam[noTampil] &&
+      !juriState.localLocked[noTampil]);
   }
 
   async function releaseJuriClaim(claim) {
@@ -285,7 +367,9 @@
   function startJuriClaimRenewal(ctx) {
     if (juriState.claimTimer !== null) global.clearInterval(juriState.claimTimer);
     juriState.claimTimer = global.setInterval(function () {
-      if (!juriState.selectedTeam || !juriState.ctx || juriState.ctx !== ctx) return;
+      const activeTab = currentTaskTab();
+      if (!juriState.selectedTeam || !juriState.ctx || juriState.ctx !== ctx ||
+          !activeTab || activeTab.id.indexOf('score:') !== 0) return;
       claimJuriTeam(ctx, juriState.selectedTeam).catch(function () {});
     }, 30000);
   }
@@ -298,30 +382,120 @@
   }
 
   function selectedTeam() {
-    return juriState.teams.find(function (team) { return team.noTampil === juriState.selectedTeam; }) || null;
+    const activeTab = currentTaskTab();
+    const teamPool = activeTab && (activeTab.id === 'PENGURANGAN' || activeTab.id === 'REKAP')
+      ? juriState.rekapTeams
+      : juriState.teams;
+    return teamPool.find(function (team) {
+      return team.noTampil === juriState.selectedTeam &&
+        (!juriState.selectedJenjang || team.jenjang === juriState.selectedJenjang);
+    }) || null;
+  }
+
+  function teamSelectionKey(team) {
+    return team.jenjang + '|' + team.noTampil;
   }
 
   function selectedAspect() {
     return juriState.aspects.find(function (item) { return item.code === juriState.selectedAspect; }) || null;
   }
 
-  function scoreCard(item, index, editable) {
+  function aspectKey(aspect) {
+    return String((aspect && (aspect.code || aspect.name)) || '')
+      .normalize('NFD').replace(/[\u0300-\u036f]/g, '').toUpperCase().replace(/[^A-Z0-9]/g, '');
+  }
+
+  function makeTaskTabs() {
+    const tabs = [];
+    const addAspectTab = function (id, label, matcher) {
+      const aspects = juriState.aspects.filter(function (aspect) {
+        return matcher.test(aspectKey(aspect));
+      });
+      if (!aspects.length) return;
+      tabs.push({ id: id, label: label, aspectCodes: aspects.map(function (aspect) { return aspect.code; }) });
+    };
+    if (juriState.tasks.indexOf('PBB_DANTON') !== -1) {
+      addAspectTab('score:PBB_DANTON', 'PBB & Danton', /PBB|DANTON/);
+    }
+    if (juriState.tasks.indexOf('VARIASI_FORMASI') !== -1) {
+      addAspectTab('score:VARIASI', 'Variasi', /VARIASI/);
+      addAspectTab('score:FORMASI', 'Formasi', /FORMASI/);
+    }
+    if (juriState.tasks.indexOf('KOSTUM') !== -1) {
+      addAspectTab('score:KOSTUM', 'Kostum', /KOSTUM/);
+    }
+    if (juriState.tasks.indexOf('PENGURANGAN') !== -1) {
+      tabs.push({ id: 'PENGURANGAN', label: 'Pengurangan Poin', aspectCodes: [] });
+    }
+    if (juriState.tasks.indexOf('REKAP') !== -1) {
+      tabs.push({ id: 'REKAP', label: 'Rekap Nilai', aspectCodes: [] });
+    }
+    juriState.taskTabs = tabs;
+    if (!tabs.some(function (tab) { return tab.id === juriState.selectedTask; })) {
+      juriState.selectedTask = tabs[0] ? tabs[0].id : '';
+    }
+  }
+
+  function currentTaskTab() {
+    return juriState.taskTabs.find(function (tab) { return tab.id === juriState.selectedTask; }) || null;
+  }
+
+  function taskRubric(tab) {
+    if (!tab) return [];
+    return juriState.rubric.filter(function (item) {
+      return tab.aspectCodes.indexOf(item.aspectCode) !== -1;
+    });
+  }
+
+  function teamParity(noTampil) {
+    const number = Number.parseInt(String(noTampil || '').replace(/\D/g, ''), 10);
+    return Number.isFinite(number) ? (number % 2 ? 'Ganjil' : 'Genap') : '';
+  }
+
+  function timerForTeam(ctx, team) {
+    const data = ctx.state.tabs.Timer_Lapangan || {};
+    const headers = data.headers || [];
+    const row = (data.rows || []).find(function (entry) {
+      return String(entry[headers.indexOf('No_Tampil')] || '').trim() === team.noTampil &&
+        String(entry[headers.indexOf('Jenjang')] || '').trim() === team.jenjang;
+    });
+    if (!row) return null;
+    const statusIndex = headers.indexOf('Status');
+    const durationIndex = headers.indexOf('Durasi_Detik');
+    const status = statusIndex >= 0 ? String(row[statusIndex] || '') : '';
+    const duration = durationIndex >= 0 ? Number(row[durationIndex]) : NaN;
+    if (!status && !Number.isFinite(duration)) return null;
+    return {
+      status: status || 'Belum tercatat',
+      duration: Number.isFinite(duration) && duration > 0 ? formatDuration(duration) : ''
+    };
+  }
+
+  function scoreCard(item, index, editable, aspect) {
     const selected = scoreFor(juriState.selectedTeam, item.code);
-    const aspect = selectedAspect();
     const isManual = aspect && aspect.type === 'MANUAL';
     const count = Math.min(9, Math.max(5, Math.round(Number(aspect && aspect.columns) || 5)));
+    const groups = aspect && Array.isArray(aspect.groups) ? aspect.groups : [];
     const options = isManual
       ? '<label class="field juri-manual-field"><span>Nilai angka</span><input type="text" inputmode="numeric" pattern="[0-9.]*" class="input juri-manual-score" data-item-code="' +
         esc(item.code) + '" value="' + esc(formatNumber(selected)) + '" aria-label="Nilai ' + esc(item.name) + '"' +
         (editable ? '' : ' disabled') + '></label>'
       : '<div class="juri-score-options" role="group" aria-label="Pilih nilai untuk ' + esc(item.name) + '">' +
-        Array.from({ length: count }, function (_, optionIndex) {
-          const value = optionIndex + 1;
+        [0].concat(Array.isArray(item.choices) && item.choices.length
+          ? item.choices
+          : Array.from({ length: count }, function (_, optionIndex) { return optionIndex + 1; }))
+          .map(function (value, optionIndex) {
+          const groupLabel = Number(value) === 0 ? '0' : String((item.choiceGroups || [])[optionIndex - 1] || '');
+          const group = groups.find(function (entry) { return entry.label === groupLabel; });
+          const tone = Number(value) === 0 ? 'steel' : group && group.color || 'steel';
           const active = isSelectedValue(selected, value);
-          return '<button type="button" class="juri-score-pill' + (active ? ' is-selected' : '') +
+          return '<button type="button" class="juri-score-pill ' +
+            (CHOICE_COLOR_CLASSES[tone] || CHOICE_COLOR_CLASSES.steel) + (active ? ' is-selected' : '') +
             '" data-juri-score="' + value + '" data-item-code="' + esc(item.code) + '" aria-pressed="' +
-            (active ? 'true' : 'false') + '" aria-label="Nilai ' + value + ' untuk ' + esc(item.name) + '"' +
-            (editable ? '' : ' disabled') + '>' + value + '</button>';
+            (active ? 'true' : 'false') + '" aria-label="Nilai ' + value +
+            (groupLabel && groupLabel !== '0' ? ', grup ' + esc(groupLabel) : '') + ' untuk ' + esc(item.name) + '"' +
+            (editable ? '' : ' disabled') + '><span>' + esc(value) + '</span>' +
+            (groupLabel !== '0' ? '<small>' + esc(groupLabel) + '</small>' : '') + '</button>';
         }).join('') + '</div>';
     const criteria = item.note
       ? '<details class="juri-criteria"><summary>(i) Kriteria</summary><p>' + esc(item.note) + '</p></details>'
@@ -339,79 +513,221 @@
 
   function renderJuri(panel, ctx) {
     const team = selectedTeam();
-    if (!team) {
-      panel.innerHTML = '<div class="card juri-empty"><h2>Layar Penilaian Juri</h2>' +
-        '<p class="hint">Belum ada peserta pada jenjang tugas Anda.</p></div>';
-      return;
+    const activeTab = currentTaskTab();
+    const isScoreTab = Boolean(activeTab && activeTab.id.indexOf('score:') === 0);
+    const availableTeams = activeTab && (activeTab.id === 'PENGURANGAN' || activeTab.id === 'REKAP')
+      ? juriState.rekapTeams
+      : juriState.teams;
+    const teamOptions = activeTab && activeTab.id === 'REKAP'
+      ? []
+      : (availableTeams.length ? availableTeams : juriState.teams);
+    const renderTeam = team && teamOptions.some(function (item) {
+      return item.noTampil === team.noTampil && item.jenjang === team.jenjang;
+    }) ? team : (teamOptions[0] || null);
+    if (renderTeam && (!team || renderTeam.noTampil !== team.noTampil ||
+        renderTeam.jenjang !== team.jenjang)) {
+      juriState.selectedTeam = renderTeam.noTampil;
+      juriState.selectedJenjang = renderTeam.jenjang;
     }
-    const aspect = selectedAspect();
-    if (!aspect) {
-      panel.innerHTML = '<div class="card juri-empty"><h2>Layar Penilaian Juri</h2>' +
-        '<p class="hint">Akun Juri belum memiliki aspek penilaian aktif.</p></div>';
-      return;
-    }
-    const teamStatusValue = teamStatus(team.noTampil);
-    const editable = !teamIsLocked(team.noTampil);
-    const aspectItems = juriState.rubric.filter(function (item) { return item.aspectCode === aspect.code; });
-    const allFilled = juriState.rubric.every(function (item) { return !scoreIsBlank(team.noTampil, item.code); });
+    const currentTeam = renderTeam;
+    const teamStatusValue = currentTeam ? teamStatus(currentTeam.noTampil) : null;
+    const editable = currentTeam && !teamIsLocked(currentTeam.noTampil);
+    const visibleRubric = isScoreTab ? taskRubric(activeTab) : [];
+    const allFilled = isScoreTab && currentTeam && juriState.rubric.length > 0 &&
+      juriState.rubric.every(function (item) { return !scoreIsBlank(currentTeam.noTampil, item.code); });
     const failedPending = Object.keys(juriState.pendingByTeam).some(function (no) {
       return juriState.pendingByTeam[no].status === 'failed';
-    });
+    }) || (global.RekapDB && global.RekapDB.getQueue
+      ? global.RekapDB.getQueue().some(function (item) {
+        return item.status === 'failed' &&
+          ['submitJuriScores', 'saveTimerLapangan'].indexOf(item.action) !== -1;
+      })
+      : false);
     const message = juriState.message;
-    panel.innerHTML = '<div class="juri-workspace">' +
-      '<section class="juri-selection-bar card">' +
-        '<label class="field"><span>Nomor urut tampil</span><select class="input" id="juri-team-select">' +
-          juriState.teams.map(function (item) {
-            const status = teamStatus(item.noTampil);
-            return '<option value="' + esc(item.noTampil) + '"' +
-              (item.noTampil === team.noTampil ? ' selected' : '') + '>' +
-              esc(item.noTampil + ' — ' + (item.school || item.name)) +
-              (status.text.indexOf('Terkunci') === 0 || status.text.indexOf('Terkirim') === 0 ? ' (' + status.text + ')' : '') +
-            '</option>';
-          }).join('') +
-        '</select></label>' +
-        '<span class="badge ' + teamStatusValue.className + '" id="juri-team-status">' + esc(teamStatusValue.text) + '</span>' +
-        (juriState.aspects.length > 1
-          ? '<label class="field juri-aspect-picker"><span>Aspek tugas</span><select class="input" id="juri-aspect-select">' +
-            juriState.aspects.map(function (item) {
-              return '<option value="' + esc(item.code) + '"' + (item.code === aspect.code ? ' selected' : '') + '>' +
-                esc(item.name) + '</option>';
-            }).join('') + '</select></label>'
-          : '<span class="badge badge-steel juri-single-aspect">' + esc(aspect.name) + '</span>') +
-      '</section>' +
-      '<p class="juri-message" id="juri-message" role="status"' + (message ? '' : ' hidden') + '>' + esc(message) + '</p>' +
-      '<section class="juri-score-list" aria-label="Butir penilaian">' +
-        (aspectItems.length
-          ? aspectItems.map(function (item, index) { return scoreCard(item, index, editable); }).join('')
-          : '<div class="card"><p class="hint">Belum ada butir pada aspek ini.</p></div>') +
-      '</section>' +
-      '<footer class="juri-bottom-bar">' +
+    const timer = currentTeam ? timerForTeam(ctx, currentTeam) : null;
+    const taskNav = juriState.taskTabs.map(function (tab) {
+      const tabItems = taskRubric(tab);
+      const scoreTeam = juriState.teams.find(function (item) {
+        return item.noTampil === juriState.selectedTeam &&
+          item.jenjang === (juriState.selectedJenjang || juriState.jenjang);
+      });
+      const complete = tabItems.length > 0 && scoreTeam &&
+        tabItems.every(function (item) { return !scoreIsBlank(scoreTeam.noTampil, item.code); });
+      return '<button type="button" class="juri-task-tab' +
+        (tab.id === juriState.selectedTask ? ' active' : '') + (complete ? ' is-complete' : '') +
+        '" data-juri-task="' + esc(tab.id) + '" aria-pressed="' +
+        (tab.id === juriState.selectedTask ? 'true' : 'false') + '">' +
+        (complete ? '<span aria-hidden="true">✓</span> ' : '') + esc(tab.label) + '</button>';
+    }).join('');
+    let taskContent = '';
+    let footer = '';
+    if ((!currentTeam && activeTab && activeTab.id !== 'REKAP') || !juriState.taskTabs.length) {
+      taskContent = '<div class="card juri-empty"><h2>Tugas Juri</h2>' +
+        '<p class="hint">Belum ada peserta atau tugas yang dapat ditampilkan.</p></div>';
+    } else if (activeTab && activeTab.id === 'REKAP') {
+      taskContent = renderJuriRekap(ctx);
+    } else if (activeTab && activeTab.id === 'PENGURANGAN') {
+      taskContent = renderJuriPenalty(ctx, currentTeam);
+    } else if (isScoreTab && currentTeam) {
+      const aspectSections = activeTab.aspectCodes.map(function (aspectCode) {
+        const aspect = juriState.aspects.find(function (item) { return item.code === aspectCode; });
+        const aspectItems = visibleRubric.filter(function (item) { return item.aspectCode === aspectCode; });
+        if (!aspect) return '';
+        return '<section class="juri-aspect-section" aria-label="Aspek ' + esc(aspect.name) + '">' +
+          (activeTab.aspectCodes.length > 1 ? '<h2>' + esc(aspect.name) + '</h2>' : '') +
+          (aspectItems.length
+            ? aspectItems.map(function (item) {
+              return scoreCard(item, juriState.rubric.indexOf(item), editable, aspect);
+            }).join('')
+            : '<div class="card"><p class="hint">Belum ada butir pada aspek ini.</p></div>') +
+        '</section>';
+      }).join('');
+      const totalFilled = juriState.rubric.filter(function (item) {
+        return !scoreIsBlank(currentTeam.noTampil, item.code);
+      }).length;
+      const reviseButton = canReviseTeam(currentTeam.noTampil) && !juriState.editingTeams[currentTeam.noTampil]
+        ? '<button type="button" class="btn btn-outline" id="juri-edit">Ubah Nilai</button>'
+        : '';
+      taskContent = '<section class="juri-score-list" aria-label="Butir penilaian">' +
+        (aspectSections || '<p class="hint">Tidak ada butir pada tugas ini.</p>') + '</section>';
+      footer = '<footer class="juri-bottom-bar">' +
         '<div class="juri-total"><span>Total Poin Sementara</span><strong id="juri-total-points">' +
-          esc(formatNumber(teamTotal(team.noTampil))) + '</strong><small id="juri-progress">' +
-          juriState.rubric.filter(function (item) { return !scoreIsBlank(team.noTampil, item.code); }).length +
-          '/' + juriState.rubric.length + ' butir terisi</small></div>' +
-        '<nav class="juri-minimap" aria-label="Lompat ke nomor gerakan">' +
-          aspectItems.map(function (item, index) {
-            const blank = scoreIsBlank(team.noTampil, item.code);
+          esc(formatNumber(teamTotal(currentTeam.noTampil))) + '</strong><small id="juri-progress">' +
+          totalFilled + '/' + juriState.rubric.length + ' butir terisi</small></div>' +
+        '<nav class="juri-minimap" aria-label="Lompat ke nomor butir">' +
+          visibleRubric.map(function (item) {
+            const index = juriState.rubric.indexOf(item);
+            const blank = scoreIsBlank(currentTeam.noTampil, item.code);
             return '<button type="button" class="juri-map-dot' + (blank ? ' is-empty' : '') +
-              '" data-juri-jump="' + index + '" title="' + esc((index + 1) + '. ' + item.name) + '"' +
+              '" data-juri-jump="' + index + '" title="' + esc(item.name) + '"' +
               (juriState.filterEmpty && !blank ? ' hidden' : '') + '>' + (index + 1) + '</button>';
           }).join('') +
         '</nav>' +
         '<label class="juri-empty-filter"><input type="checkbox" id="juri-empty-filter"' +
           (juriState.filterEmpty ? ' checked' : '') + '> Butir Kosong</label>' +
         (failedPending ? '<button type="button" class="btn btn-outline" id="juri-retry">Ulangi Sinkronisasi</button>' : '') +
+        reviseButton +
         '<button type="button" class="btn btn-navy juri-submit" id="juri-submit"' +
           (editable && allFilled && !juriState.saving ? '' : ' disabled') + '>' +
-          (juriState.saving ? 'Menyimpan…' : 'Simpan &amp; Kirim') + '</button>' +
-      '</footer>' +
+          (juriState.saving ? 'Menyimpan…' :
+            (juriState.editingTeams[currentTeam.noTampil] ? 'Simpan Perubahan' : 'Simpan &amp; Kirim')) +
+        '</button></footer>';
+    }
+    panel.innerHTML = '<div class="juri-workspace">' +
+      (teamOptions.length ? '<section class="juri-selection-bar card">' +
+        '<label class="field"><span>Pilih tim</span><select class="input" id="juri-team-select">' +
+          teamOptions.map(function (item) {
+            const status = teamStatus(item.noTampil);
+            return '<option value="' + esc(teamSelectionKey(item)) + '"' +
+              (currentTeam && item.noTampil === currentTeam.noTampil && item.jenjang === currentTeam.jenjang
+                ? ' selected' : '') + '>' +
+              esc(item.noTampil + ' — ' + item.school + ' [' + item.jenjang + ']') +
+              (status.text.indexOf('Terkunci') === 0 || status.text.indexOf('Terkirim') === 0 ? ' (' + status.text + ')' : '') +
+            '</option>';
+          }).join('') +
+        '</select></label>' +
+        '<button type="button" class="btn btn-outline juri-team-step" data-juri-step="-1" aria-label="Tim sebelumnya">Back</button>' +
+        '<button type="button" class="btn btn-outline juri-team-step" data-juri-step="1" aria-label="Tim berikutnya">Next</button>' +
+        (currentTeam ? '<span class="badge badge-steel">' + esc(teamParity(currentTeam.noTampil)) + '</span>' : '') +
+        (teamStatusValue ? '<span class="badge ' + teamStatusValue.className + '" id="juri-team-status">' +
+          esc(teamStatusValue.text) + '</span>' : '') +
+        (timer ? '<span class="juri-time-box"><small>WAKTU TAMPIL</small><strong>' +
+          esc(timer.duration || timer.status) + '</strong>' +
+          (timer.duration ? '<span>' + esc(timer.status) + '</span>' : '') + '</span>' : '') +
+      '</section>' : '') +
+      '<nav class="juri-task-tabs" aria-label="Tugas Juri">' + taskNav + '</nav>' +
+      '<p class="juri-message" id="juri-message" role="status"' + (message ? '' : ' hidden') + '>' + esc(message) + '</p>' +
+      (failedPending && activeTab && activeTab.id === 'PENGURANGAN'
+        ? '<button type="button" class="btn btn-outline" id="juri-retry">Ulangi Sinkronisasi</button>' : '') +
+      taskContent +
+      footer +
     '</div>';
     bindJuri(panel, ctx);
   }
 
+  function renderJuriPenalty(ctx, team) {
+    if (!team) return '<div class="card juri-empty"><p class="hint">Tidak ada tim yang dapat dipilih.</p></div>';
+    const settings = tab4TimerSettings(ctx);
+    const timerRow = tab4TimerRow(ctx, team);
+    const quantities = Object.assign({}, tab4ManualPenaltyQuantities(ctx, timerRow));
+    const draft = juriState.penaltyDrafts[team.jenjang + '|' + team.noTampil];
+    if (draft) Object.keys(draft).forEach(function (code) { quantities[code] = draft[code]; });
+    const locked = juriEventLocked() || Boolean(juriState.finalized[team.jenjang + '|' + team.noTampil] ||
+      juriState.finalized[team.noTampil]);
+    return '<section class="card juri-penalty-card">' +
+      '<div class="card-title"><h2>Pengurangan Poin</h2><span class="hint">' +
+      esc(team.school + ' • ' + team.jenjang) + '</span></div>' +
+      '<p class="hint">Masukkan jumlah sesuai satuan. Penalti dihitung dan dicatat oleh server.</p>' +
+      renderTab4PenaltyInputs(settings, quantities, locked) +
+      '<p class="juri-message" id="juri-penalty-message" role="status" hidden></p>' +
+      '<button type="button" class="btn btn-navy" id="juri-penalty-save"' +
+        (locked ? ' disabled' : '') + '>Simpan Pengurangan</button>' +
+      '</section>';
+  }
+
+  function rekapAspectProgress(ctx, team, aspect) {
+    const tab = ctx.state.tabs[teamTabName(team.jenjang, team.noTampil)];
+    if (!tab || !Array.isArray(tab.rows)) return 'Belum ada nilai';
+    const rubric = juriState.rekapRubric.filter(function (item) {
+      return item.jenjang === team.jenjang && item.aspectCode === aspect.code;
+    });
+    if (!rubric.length) return 'Belum ada butir';
+    const headers = tab.headers || [];
+    const codeIndex = headers.indexOf('Kode_Aba');
+    const juryColumns = headers.map(function (header, index) {
+      return /^J\d+$/i.test(String(header || '').trim()) ? index : -1;
+    }).filter(function (index) { return index >= 0; });
+    const rowByCode = Object.create(null);
+    tab.rows.forEach(function (row) {
+      if (codeIndex >= 0) rowByCode[String(row[codeIndex] || '').trim()] = row;
+    });
+    let completeJuries = 0;
+    juryColumns.forEach(function (column) {
+      const complete = rubric.every(function (item) {
+        const row = rowByCode[item.code];
+        const value = row && row[column];
+        return value !== '' && value != null && Number.isFinite(Number(value));
+      });
+      if (complete) completeJuries++;
+    });
+    const juryNames = juryColumns.map(function (column) { return String(headers[column] || 'Juri'); });
+    const details = rubric.map(function (item) {
+      const row = rowByCode[item.code];
+      return '<tr><th>' + esc(item.name) + '</th>' + juryColumns.map(function (column) {
+        const value = row && row[column] !== '' && row[column] != null ? row[column] : '—';
+        return '<td>' + esc(value) + '</td>';
+      }).join('') + '</tr>';
+    }).join('');
+    return '<span>' + completeJuries + '/' + juryColumns.length + ' juri lengkap</span>' +
+      '<details class="juri-rekap-details"><summary>Lihat nilai</summary><div class="table-wrap">' +
+      '<table class="data-table"><thead><tr><th>Butir</th>' +
+      juryNames.map(function (name) { return '<th>' + esc(name) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + details + '</tbody></table></div></details>';
+  }
+
+  function renderJuriRekap(ctx) {
+    const teams = juriState.rekapTeams;
+    const aspects = juriState.rekapAspects;
+    if (!teams.length || !aspects.length) {
+      return '<div class="card juri-empty"><h2>Rekap Nilai</h2><p class="hint">Data rekap belum tersedia.</p></div>';
+    }
+    return '<section class="card juri-rekap-card"><div class="card-title"><h2>Rekap Nilai</h2>' +
+      '<span class="badge badge-steel">Hanya baca</span></div><div class="table-wrap juri-rekap-table-wrap">' +
+      '<table class="data-table juri-rekap-table"><thead><tr><th>No. Tampil</th><th>Peserta / Jenjang</th>' +
+      aspects.map(function (aspect) { return '<th>' + esc(aspect.name) + '</th>'; }).join('') +
+      '</tr></thead><tbody>' + teams.map(function (item) {
+        return '<tr><td data-label="No. Tampil">' + esc(item.noTampil) + '</td><td data-label="Peserta / Jenjang">' +
+          esc(item.school + ' • ' + item.jenjang) + '</td>' + aspects.map(function (aspect) {
+          return '<td data-label="' + esc(aspect.name) + '">' + (item.jenjang === aspect.jenjang
+            ? rekapAspectProgress(ctx, item, aspect)
+            : '—') + '</td>';
+        }).join('') + '</tr>';
+      }).join('') + '</tbody></table></div></section>';
+  }
+
   function updateJuriProgress(panel) {
     const team = selectedTeam();
-    if (!team) return;
+    if (!team || !currentTaskTab() || currentTaskTab().id.indexOf('score:') !== 0) return;
     const total = panel.querySelector('#juri-total-points');
     const progress = panel.querySelector('#juri-progress');
     if (total) total.textContent = formatNumber(teamTotal(team.noTampil));
@@ -428,6 +744,96 @@
     const submit = panel.querySelector('#juri-submit');
     if (submit) submit.disabled = juriState.saving || teamIsLocked(team.noTampil) ||
       filled !== juriState.rubric.length;
+  }
+
+  function penaltyDraftKey(ctx, team) {
+    return ['juri-penalty-draft', ctx.kodeEvent, team.jenjang, ctx.session.username, team.noTampil].join(':');
+  }
+
+  function readPenaltyInputs(panel) {
+    return Array.from(panel.querySelectorAll('[data-penalty-count]')).map(function (input) {
+      return { code: input.getAttribute('data-penalty-count'), quantity: Number(input.value) };
+    }).concat(Array.from(panel.querySelectorAll('[data-penalty-dq]')).map(function (input) {
+      return { code: input.getAttribute('data-penalty-dq'), quantity: input.checked ? 1 : 0 };
+    }));
+  }
+
+  function persistPenaltyDraft(ctx, team, panel) {
+    const db = global.RekapDB;
+    if (!db || typeof db.saveDraft !== 'function') {
+      setMessage('IndexedDB tidak tersedia. Perubahan penalti belum tersimpan lokal.', 'error');
+      return Promise.reject(new Error('IndexedDB tidak tersedia.'));
+    }
+    const values = readPenaltyInputs(panel);
+    const snapshot = values.reduce(function (result, item) {
+      result[item.code] = item.quantity;
+      return result;
+    }, {});
+    const key = team.jenjang + '|' + team.noTampil;
+    juriState.penaltyDrafts[key] = snapshot;
+    const write = db.saveDraft(penaltyDraftKey(ctx, team), {
+      kodeEvent: ctx.kodeEvent,
+      jenjang: team.jenjang,
+      noTampil: team.noTampil,
+      quantities: snapshot,
+      updatedAt: Date.now()
+    });
+    juriState.penaltyDraftWrites[key] = write;
+    write.catch(function (error) {
+      setMessage('Gagal menyimpan draf penalti: ' + (error.message || 'penyimpanan lokal gagal.'), 'error');
+    });
+    return write;
+  }
+
+  async function saveJuriPenalty(panel, ctx) {
+    const team = selectedTeam();
+    if (!team || juriState.saving || juriEventLocked() ||
+        juriState.finalized[team.jenjang + '|' + team.noTampil] ||
+        juriState.finalized[team.noTampil]) return;
+    const penalties = readPenaltyInputs(panel);
+    if (penalties.some(function (item) {
+      return !item.code || !Number.isInteger(item.quantity) || item.quantity < 0;
+    })) {
+      setMessage('Jumlah penalti harus berupa bilangan bulat nol atau lebih.', 'error');
+      return;
+    }
+    const key = team.jenjang + '|' + team.noTampil;
+    const pendingWrite = juriState.penaltyDraftWrites[key];
+    if (pendingWrite) await pendingWrite;
+    const payload = {
+      kodeEvent: ctx.kodeEvent,
+      jenjang: team.jenjang,
+      noTampil: team.noTampil,
+      clientRole: 'JURI',
+      clientUsername: ctx.session.username,
+      penaltiManual: penalties
+    };
+    const db = global.RekapDB;
+    if (!db || typeof db.saveLocal !== 'function') {
+      setMessage('IndexedDB belum siap. Penalti belum dapat disimpan.', 'error');
+      return;
+    }
+    juriState.saving = true;
+    renderJuri(panel, ctx);
+    try {
+      const saved = await db.saveLocal({
+        key: ['juri-penalty', ctx.kodeEvent, team.jenjang, ctx.session.username, team.noTampil].join(':'),
+        value: { quantities: juriState.penaltyDrafts[key] || {}, savedAt: Date.now() },
+        clearDraftKey: penaltyDraftKey(ctx, team),
+        action: 'saveTimerLapangan',
+        payload: payload
+      });
+      delete juriState.penaltyDraftWrites[key];
+      juriState.pendingTransactions[saved.queued.transaction_id] = team.noTampil;
+      juriState.saving = false;
+      juriState.message = 'Pengurangan disimpan lokal dan masuk antrean sinkronisasi.';
+      renderJuri(panel, ctx);
+      watchPendingSubmissions(ctx);
+    } catch (error) {
+      juriState.saving = false;
+      setMessage('Pengurangan belum dapat disimpan ke antrean: ' +
+        (error.message || 'IndexedDB gagal.'), 'error');
+    }
   }
 
   function persistDraft(ctx, team) {
@@ -493,32 +899,93 @@
   function bindJuri(panel, ctx) {
     panel.onchange = function (event) {
       if (event.target.id === 'juri-team-select') {
-        juriState.selectedTeam = event.target.value;
+        const selected = String(event.target.value || '').split('|');
+        juriState.selectedJenjang = selected[0] || '';
+        juriState.selectedTeam = selected.slice(1).join('|');
         juriState.message = '';
-        claimJuriTeam(ctx, juriState.selectedTeam).then(function () {
+        const activeTab = currentTaskTab();
+        const claim = activeTab && activeTab.id.indexOf('score:') === 0
+          ? claimJuriTeam(ctx, juriState.selectedTeam)
+          : Promise.resolve();
+        claim.then(function () {
           renderJuri(panel, ctx);
         }).catch(function (error) {
           setMessage('Claim input gagal: ' + (error.message || 'koneksi gagal.'), 'warning');
           renderJuri(panel, ctx);
         });
-      } else if (event.target.id === 'juri-aspect-select') {
-        juriState.selectedAspect = event.target.value;
-        renderJuri(panel, ctx);
       } else if (event.target.id === 'juri-empty-filter') {
         juriState.filterEmpty = event.target.checked;
         renderJuri(panel, ctx);
       }
     };
     panel.oninput = function (event) {
-      if (!event.target.classList.contains('juri-manual-score')) return;
-      const parsed = parseManualInput(event.target.value);
-      event.target.value = parsed.text;
-      applyScore(panel, ctx, event.target.getAttribute('data-item-code'), parsed.value);
+      if (event.target.classList.contains('juri-manual-score')) {
+        const parsed = parseManualInput(event.target.value);
+        event.target.value = parsed.text;
+        applyScore(panel, ctx, event.target.getAttribute('data-item-code'), parsed.value);
+      } else if (event.target.matches('[data-penalty-count], [data-penalty-dq]')) {
+        const team = selectedTeam();
+        if (team) persistPenaltyDraft(ctx, team, panel).catch(function () {});
+      }
     };
     panel.onclick = function (event) {
+      const taskButton = event.target.closest ? event.target.closest('[data-juri-task]') : null;
+      if (taskButton) {
+        juriState.selectedTask = taskButton.getAttribute('data-juri-task');
+        const task = currentTaskTab();
+        if (task && task.aspectCodes.length) juriState.selectedAspect = task.aspectCodes[0];
+        juriState.message = '';
+        if (task && task.id.indexOf('score:') === 0) {
+          if (juriState.selectedJenjang !== juriState.jenjang && juriState.teams.length) {
+            juriState.selectedTeam = juriState.teams[0].noTampil;
+            juriState.selectedJenjang = juriState.teams[0].jenjang;
+          }
+          claimJuriTeam(ctx, juriState.selectedTeam).catch(function (error) {
+            setMessage('Klaim tim belum dapat diperbarui: ' + (error.message || 'koneksi gagal.'), 'warning');
+          }).then(function () { renderJuri(panel, ctx); });
+          renderJuri(panel, ctx);
+          return;
+        }
+        if (juriState.claim) {
+          const claim = juriState.claim;
+          juriState.claim = null;
+          releaseJuriClaim(claim);
+        }
+        renderJuri(panel, ctx);
+        return;
+      }
+      const step = event.target.closest ? event.target.closest('[data-juri-step]') : null;
+      if (step) {
+        const activeTab = currentTaskTab();
+        const list = activeTab && activeTab.id === 'PENGURANGAN'
+          ? juriState.rekapTeams
+          : juriState.teams;
+        const current = selectedTeam();
+        if (!list.length || !current) return;
+        const currentIndex = list.findIndex(function (item) {
+          return item.noTampil === current.noTampil && item.jenjang === current.jenjang;
+        });
+        const offset = Number(step.getAttribute('data-juri-step')) < 0 ? -1 : 1;
+        const next = list[(currentIndex + offset + list.length) % list.length];
+        juriState.selectedTeam = next.noTampil;
+        juriState.selectedJenjang = next.jenjang;
+        renderJuri(panel, ctx);
+        return;
+      }
+      if (event.target.closest && event.target.closest('#juri-edit')) {
+        const team = selectedTeam();
+        if (team && canReviseTeam(team.noTampil)) {
+          juriState.editingTeams[team.noTampil] = true;
+          renderJuri(panel, ctx);
+        }
+        return;
+      }
       const scoreButton = event.target.closest ? event.target.closest('[data-juri-score]') : null;
       if (scoreButton) {
-        applyScore(panel, ctx, scoreButton.getAttribute('data-item-code'),
+        const code = scoreButton.getAttribute('data-item-code');
+        const scoreItem = juriState.rubric.find(function (item) { return item.code === code; });
+        if (scoreItem) juriState.selectedAspect = scoreItem.aspectCode;
+        applyScore(panel, ctx, code,
           Number(scoreButton.getAttribute('data-juri-score')));
         const aspect = selectedAspect();
         if (aspect && /^(true|ya|1)$/i.test(String(aspect.autoStep || ''))) {
@@ -540,6 +1007,12 @@
       }
       if (event.target.closest && event.target.closest('#juri-submit')) {
         submitJuriScores(panel, ctx);
+        return;
+      }
+      if (event.target.closest && event.target.closest('#juri-penalty-save')) {
+        saveJuriPenalty(panel, ctx).catch(function (error) {
+          setMessage('Pengurangan gagal disimpan: ' + (error.message || 'kesalahan lokal.'), 'error');
+        });
         return;
       }
       if (event.target.closest && event.target.closest('#juri-retry')) {
@@ -605,10 +1078,13 @@
     });
     if (missing) {
       juriState.selectedAspect = missing.aspectCode;
+      const missingTask = juriState.taskTabs.find(function (tab) {
+        return tab.aspectCodes.indexOf(missing.aspectCode) !== -1;
+      });
+      if (missingTask) juriState.selectedTask = missingTask.id;
       renderJuri(panel, ctx);
       setMessage('Butir "' + missing.name + '" belum memiliki nilai valid. Lengkapi semua aspek tugas sebelum mengirim.', 'error');
-      const index = juriState.rubric.filter(function (item) { return item.aspectCode === missing.aspectCode; })
-        .findIndex(function (item) { return item.code === missing.code; });
+      const index = juriState.rubric.indexOf(missing);
       const target = panel.querySelector('[data-juri-item="' + index + '"]');
       if (target) target.scrollIntoView({ behavior: 'smooth', block: 'center' });
       return;
@@ -626,6 +1102,8 @@
       kodeEvent: ctx.kodeEvent,
       jenjang: juriState.jenjang,
       noTampil: team.noTampil,
+      clientRole: 'JURI',
+      clientUsername: ctx.session.username,
       scores: juriState.rubric.map(function (item) {
         return { itemCode: item.code, score: Number(scoreFor(team.noTampil, item.code)) };
       })
@@ -666,6 +1144,7 @@
         submittedAt: Date.now()
       };
       juriState.localLocked[team.noTampil] = true;
+      delete juriState.editingTeams[team.noTampil];
       juriState.pendingByTeam[team.noTampil] = { status: 'pending', transaction_id: saved.queued.transaction_id };
       juriState.pendingTransactions[saved.queued.transaction_id] = team.noTampil;
       delete juriState.drafts[team.noTampil];
@@ -685,10 +1164,11 @@
   }
 
   function serverScores(ctx, team) {
-    const tab = ctx.state.tabs[teamTabName(juriState.jenjang, team.noTampil)];
+    const tab = ctx.state.tabs[teamTabName(team.jenjang, team.noTampil)];
     if (!tab || !Array.isArray(tab.rows)) return {};
     const headers = tab.headers || [];
     const codeIndex = headers.indexOf('Kode_Aba');
+    const scoreIndex = headers.indexOf('J' + juriState.juriSlot);
     const byName = Object.create(null);
     juriState.rubric.forEach(function (item) {
       if (!byName[item.name]) byName[item.name] = [];
@@ -699,7 +1179,7 @@
       const code = codeIndex >= 0 ? String(row[codeIndex] || '').trim() : '';
       const name = String(row[0] || '').trim();
       const itemCode = code || (byName[name] && byName[name].length ? byName[name].shift() : '');
-      const score = parseNumber(row[1]);
+      const score = parseNumber(row[scoreIndex >= 0 ? scoreIndex : 1]);
       if (itemCode && score !== null) result[itemCode] = score;
     });
     return result;
@@ -717,90 +1197,188 @@
     const session = ctx.session || {};
     const jenjang = String(roleContext.jenjangTugas || session.jenjangTugas || '').trim();
     const assignedAspects = parseList(roleContext.aspekTugas || session.aspekTugas);
+    juriState.tasks = parseList(roleContext.tugas || session.tugas).map(function (task) {
+      return String(task).toUpperCase();
+    });
+    const hasScoringTask = juriState.tasks.some(function (task) {
+      return ['PBB_DANTON', 'VARIASI_FORMASI', 'KOSTUM'].indexOf(task) !== -1;
+    });
+    const hasPenaltyTask = juriState.tasks.indexOf('PENGURANGAN') !== -1;
+    const hasRekapTask = juriState.tasks.indexOf('REKAP') !== -1;
     const juriSlot = Number(roleContext.juriSlot || session.juriSlot);
-    if (!jenjang || !assignedAspects.length || !Number.isInteger(juriSlot) || juriSlot < 1) {
+    if (hasScoringTask && (!jenjang || !assignedAspects.length ||
+        !Number.isInteger(juriSlot) || juriSlot < 1)) {
       throw new Error('Akun Juri belum memiliki jenjang, aspek, atau slot tugas yang lengkap.');
+    }
+    if (!hasScoringTask && !hasPenaltyTask && !hasRekapTask) {
+      throw new Error('Akun Juri belum memiliki tugas yang aktif.');
     }
     juriState.ctx = ctx;
     juriState.panel = panel;
     juriState.jenjang = jenjang;
-    juriState.juriSlot = juriSlot;
-    const aspectMap = Object.create(null);
-    assignedAspects.forEach(function (code) { aspectMap[String(code)] = true; });
-    juriState.aspects = rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
-      return String(row[3] || '').trim() === jenjang && aspectMap[String(row[0] || '').trim()];
-    }).map(function (row) {
+    juriState.juriSlot = hasScoringTask ? juriSlot : 0;
+    juriState.drafts = Object.create(null);
+    juriState.localSubmissions = Object.create(null);
+    juriState.pendingTransactions = Object.create(null);
+    juriState.localLocked = Object.create(null);
+    juriState.penaltyDrafts = Object.create(null);
+    const aspectData = rowsOf(ctx, 'Aspek_Penilaian');
+    const aspectHeaders = (ctx.state.tabs.Aspek_Penilaian || {}).headers || [];
+    const aspectJuryIndex = aspectHeaders.indexOf('Jumlah_Juri');
+    const mapAspect = function (row) {
+      const groups = parseJsonArray(row[11]).map(function (group) {
+        return {
+          label: String(group.label || group.nama || ''),
+          columns: Number(group.columns || group.jumlah_kolom) || 1,
+          color: String(group.color || group.warna || 'steel').toLowerCase()
+        };
+      });
       return {
         code: String(row[0] || '').trim(),
         name: String(row[1] || row[0] || '').trim(),
+        jenjang: String(row[3] || '').trim(),
         order: Number(row[4]) || 0,
         type: String(row[5] || '').toUpperCase() === 'MANUAL' ? 'MANUAL' : 'TOMBOL',
         columns: Number(row[6]) || 5,
-        autoStep: row[7] === true || /^(true|ya|1)$/i.test(String(row[7] || ''))
+        autoStep: row[7] === true || /^(true|ya|1)$/i.test(String(row[7] || '')),
+        jumlahJuri: aspectJuryIndex >= 0 ? Number(row[aspectJuryIndex]) || 0 : 0,
+        groups: groups
       };
-    }).sort(function (a, b) { return a.order - b.order; });
-    const activeAspects = Object.create(null);
-    juriState.aspects.forEach(function (item) { activeAspects[item.code] = true; });
-    juriState.rubric = rowsOf(ctx, 'Rubrik_Aba_Aba').filter(function (row) {
-      return String(row[3] || '').trim() === jenjang && activeAspects[String(row[4] || '').trim()];
-    }).map(function (row) {
+    };
+    juriState.rekapAspects = hasRekapTask
+      ? aspectData.map(mapAspect).filter(function (aspect) { return aspect.code && aspect.jenjang; })
+      : [];
+    const aspectMap = Object.create(null);
+    assignedAspects.forEach(function (code) { aspectMap[String(code)] = true; });
+    juriState.aspects = hasScoringTask
+      ? aspectData.filter(function (row) {
+        return String(row[3] || '').trim() === jenjang && aspectMap[String(row[0] || '').trim()];
+      }).map(mapAspect).sort(function (a, b) { return a.order - b.order; })
+      : [];
+    const rubricData = rowsOf(ctx, 'Rubrik_Aba_Aba');
+    const mapRubric = function (row) {
       return {
         code: String(row[0] || '').trim(),
         name: String(row[1] || row[0] || '').trim(),
         category: String(row[2] || '').trim(),
+        jenjang: String(row[3] || '').trim(),
         aspectCode: String(row[4] || '').trim(),
         maxScore: Number(row[5]),
         order: Number(row[6]) || 0,
-        note: String(row[7] || '').trim()
+        note: String(row[7] || '').trim(),
+        choices: parseList(row[8]).map(Number),
+        choiceGroups: parseList(row[9])
       };
-    }).sort(function (a, b) {
-      return activeAspects[a.aspectCode].order - activeAspects[b.aspectCode].order || a.order - b.order;
-    });
+    };
+    juriState.rekapRubric = hasRekapTask
+      ? rubricData.map(mapRubric).filter(function (item) { return item.code; })
+      : [];
+    const scoringAspectMap = Object.create(null);
+    juriState.aspects.forEach(function (item) { scoringAspectMap[item.code] = item; });
+    juriState.rubric = hasScoringTask
+      ? rubricData.map(mapRubric).filter(function (item) {
+        return item.jenjang === jenjang && scoringAspectMap[item.aspectCode];
+      }).sort(function (a, b) {
+        return scoringAspectMap[a.aspectCode].order - scoringAspectMap[b.aspectCode].order || a.order - b.order;
+      })
+      : [];
     const collator = new Intl.Collator('id', { numeric: true, sensitivity: 'base' });
-    juriState.teams = rowsOf(ctx, 'Peserta').filter(function (row) {
-      return String(row[1] || '').trim() === jenjang && String(row[0] || '').trim();
-    }).map(function (row) {
+    const participantRows = rowsOf(ctx, 'Peserta').filter(function (row) {
+      return String(row[0] || '').trim();
+    });
+    const mapTeam = function (row) {
       const team = {
         noTampil: String(row[0]).trim(),
+        jenjang: String(row[1] || '').trim(),
         name: String(row[2] || row[3] || '').trim(),
-        school: String(row[3] || row[2] || '').trim(),
+        school: String(row[3] || row[2] || '').trim() +
+          (String(row[7] || '').trim() ? ' (' + String(row[7]).trim() + ')' : ''),
+        regu: String(row[7] || '').trim(),
         serverScores: {}
       };
       team.serverScores = serverScores(ctx, team);
       return team;
-    }).sort(function (a, b) { return collator.compare(a.noTampil, b.noTampil); });
+    };
+    juriState.rekapTeams = participantRows.map(mapTeam).sort(function (a, b) {
+      return collator.compare(a.jenjang, b.jenjang) || collator.compare(a.noTampil, b.noTampil);
+    });
+    juriState.teams = juriState.rekapTeams.filter(function (team) {
+      return hasScoringTask ? team.jenjang === jenjang : true;
+    });
     juriState.serverLocked = assignedTeamLocks(ctx);
-    juriState.pendingByTeam = findPendingQueue(ctx, jenjang, juriState.teams);
+    juriState.pendingByTeam = hasScoringTask
+      ? findPendingQueue(ctx, jenjang, juriState.teams)
+      : Object.create(null);
+    if (hasPenaltyTask) {
+      db.getQueue().forEach(function (entry) {
+        const payload = entry.payload || {};
+        if (entry.action !== 'saveTimerLapangan' || payload.kodeEvent !== ctx.kodeEvent ||
+            (payload.clientRole === 'JURI' &&
+              String(payload.clientUsername || '').toLowerCase() !==
+                String(ctx.session.username || '').toLowerCase())) return;
+        const teamKey = String(payload.jenjang || '') + '|' + String(payload.noTampil || '');
+        juriState.pendingTransactions[entry.transaction_id] = String(payload.noTampil || '');
+        juriState.penaltyDrafts[teamKey] = (payload.penaltiManual || []).reduce(function (result, item) {
+          result[item.code] = Number(item.quantity) || 0;
+          return result;
+        }, {});
+      });
+    }
 
-    await Promise.all(juriState.teams.map(async function (team) {
-      const savedDraft = await db.loadDraft(draftKey(ctx, jenjang, juriSlot, team.noTampil));
-      if (savedDraft && savedDraft.kodeEvent === ctx.kodeEvent && savedDraft.jenjang === jenjang) {
-        juriState.drafts[team.noTampil] = { scores: Object.assign({}, savedDraft.scores || {}) };
+    if (hasScoringTask) {
+      await Promise.all(juriState.teams.map(async function (team) {
+        const savedDraft = await db.loadDraft(draftKey(ctx, jenjang, juriSlot, team.noTampil));
+        if (savedDraft && savedDraft.kodeEvent === ctx.kodeEvent && savedDraft.jenjang === jenjang) {
+          juriState.drafts[team.noTampil] = { scores: Object.assign({}, savedDraft.scores || {}) };
+        }
+        const localSubmission = await db.cacheGet(submissionKey(ctx, jenjang, juriSlot, team.noTampil));
+        if (localSubmission) juriState.localSubmissions[team.noTampil] = localSubmission;
+        const pending = juriState.pendingByTeam[team.noTampil];
+        if (pending || (localSubmission && !ctx.dataFresh)) {
+          juriState.localLocked[team.noTampil] = true;
+        } else if (localSubmission && ctx.dataFresh) {
+          delete juriState.localSubmissions[team.noTampil];
+          delete juriState.localLocked[team.noTampil];
+          await db.cacheRemove(submissionKey(ctx, jenjang, juriSlot, team.noTampil));
+        }
+      }));
+      if (hasPenaltyTask) {
+        await Promise.all(juriState.rekapTeams.map(async function (team) {
+          const savedDraft = await db.loadDraft(penaltyDraftKey(ctx, team));
+          if (savedDraft && savedDraft.kodeEvent === ctx.kodeEvent) {
+            juriState.penaltyDrafts[team.jenjang + '|' + team.noTampil] =
+              Object.assign({}, savedDraft.quantities || {});
+          }
+        }));
       }
-      const localSubmission = await db.cacheGet(submissionKey(ctx, jenjang, juriSlot, team.noTampil));
-      if (localSubmission) juriState.localSubmissions[team.noTampil] = localSubmission;
-      const pending = juriState.pendingByTeam[team.noTampil];
-      if (juriState.serverLocked[team.noTampil] || pending) {
-        juriState.localLocked[team.noTampil] = true;
-      } else if (localSubmission && !ctx.dataFresh) {
-        juriState.localLocked[team.noTampil] = true;
-      } else if (localSubmission && ctx.dataFresh) {
-        delete juriState.localSubmissions[team.noTampil];
-        delete juriState.localLocked[team.noTampil];
-        await db.cacheRemove(submissionKey(ctx, jenjang, juriSlot, team.noTampil));
-      }
-    }));
+    }
     if (loadId !== juriState.loadId) return;
-    if (!juriState.teams.some(function (team) { return team.noTampil === juriState.selectedTeam; })) {
+    makeTaskTabs();
+    const activeTab = currentTaskTab();
+    const initialTeams = activeTab && (activeTab.id === 'PENGURANGAN' || activeTab.id === 'REKAP')
+      ? juriState.rekapTeams
+      : juriState.teams;
+    if (!initialTeams.some(function (team) {
+      return team.noTampil === juriState.selectedTeam &&
+        (!juriState.selectedJenjang || team.jenjang === juriState.selectedJenjang);
+    })) {
       juriState.selectedTeam = juriState.teams[0] ? juriState.teams[0].noTampil : '';
+      juriState.selectedJenjang = juriState.teams[0] ? juriState.teams[0].jenjang : '';
     }
     if (!juriState.aspects.some(function (aspect) { return aspect.code === juriState.selectedAspect; })) {
       juriState.selectedAspect = juriState.aspects[0] ? juriState.aspects[0].code : '';
     }
-    await claimJuriTeam(ctx, juriState.selectedTeam);
+    if (hasScoringTask && juriState.selectedTask.indexOf('score:') === 0) {
+      try {
+        await claimJuriTeam(ctx, juriState.selectedTeam);
+      } catch (error) {
+        setMessage('Klaim tim belum dapat diperbarui; draf lokal tetap tersedia. ' +
+          (error.message || ''), 'warning');
+      }
+      startJuriClaimRenewal(ctx);
+    }
     renderJuri(panel, ctx);
     watchPendingSubmissions(ctx);
-    startJuriClaimRenewal(ctx);
   }
 
   function tab4GradeKey(value) {
@@ -830,7 +1408,8 @@
         jenjang: String(row[1] || '').trim(),
         name: String(row[2] || '').trim(),
         school: String(row[3] || '').trim(),
-        status: String(row[6] || '').trim()
+        status: String(row[6] || '').trim(),
+        regu: String(row[7] || '').trim()
       };
     }).sort(function (a, b) {
       return new Intl.Collator('id', { numeric: true, sensitivity: 'base' }).compare(a.noTampil, b.noTampil);
@@ -841,11 +1420,20 @@
     return rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
       return String(row[0] || '').trim() && String(row[3] || '').trim() === jenjang;
     }).map(function (row) {
+      const groups = parseJsonArray(row[11]).map(function (group) {
+        return {
+          label: String(group.label || group.nama || ''),
+          columns: Number(group.columns || group.jumlah_kolom) || 1,
+          color: String(group.color || group.warna || 'steel').toLowerCase()
+        };
+      });
       return {
         code: String(row[0]).trim(),
         name: String(row[1] || row[0]).trim(),
         type: String(row[5] || '').toUpperCase() === 'MANUAL' ? 'MANUAL' : 'TOMBOL',
-        columns: Math.min(9, Math.max(5, Math.round(Number(row[6]) || 5)))
+        columns: Math.min(9, Math.max(5, Math.round(Number(row[6]) || 5))),
+        juryCount: Math.max(1, Math.floor(Number(row[8]) || tab4JuryCount(ctx, jenjang))),
+        groups: groups
       };
     }).sort(function (a, b) {
       const aRow = rowsOf(ctx, 'Aspek_Penilaian').find(function (row) { return String(row[0]) === a.code; }) || [];
@@ -864,7 +1452,9 @@
         category: String(row[2] || '').trim(),
         aspectCode: String(row[4] || '').trim(),
         maxScore: Number(row[5]),
-        order: Number(row[6]) || 0
+        order: Number(row[6]) || 0,
+        choices: parseList(row[8]).map(Number),
+        choiceGroups: parseList(row[9])
       };
     }).sort(function (a, b) { return a.order - b.order; });
   }
@@ -953,83 +1543,420 @@
     };
   }
 
+  function tab4ManualPenaltyQuantities(ctx, row) {
+    const headers = (ctx.state.tabs.Timer_Lapangan || {}).headers || [];
+    const index = headers.indexOf('Penalti_Manual_JSON');
+    if (index < 0 || !row[index]) return Object.create(null);
+    try {
+      const parsed = JSON.parse(String(row[index]));
+      return parsed && parsed.counts && typeof parsed.counts === 'object'
+        ? parsed.counts
+        : (parsed && typeof parsed === 'object' ? parsed : Object.create(null));
+    } catch (error) {
+      return Object.create(null);
+    }
+  }
+
   function tab4TimerSettings(ctx) {
-    const row = rowsOf(ctx, 'Waktu_Penalti').find(function (item) {
-      return String(item[0] || '').trim() === '__KONFIGURASI_WAKTU__';
+    const data = ctx.state.tabs.Waktu_Penalti || {};
+    const headers = data.headers || [];
+    const rows = Array.isArray(data.rows) ? data.rows : [];
+    const index = function (name, fallback) {
+      const found = headers.findIndex(function (header) {
+        return String(header || '').trim().toLowerCase() === name.toLowerCase();
+      });
+      return found >= 0 ? found : fallback;
+    };
+    const row = rows.find(function (item) {
+      return String(item[index('Kode_Penalti', 0)] || '').trim() === '__KONFIGURASI_WAKTU__';
     }) || [];
+    const cell = function (name, fallback) {
+      return row[index(name, fallback)];
+    };
+    const penalties = rows.filter(function (item) {
+      return String(item[index('Kode_Penalti', 0)] || '').trim() &&
+        String(item[index('Kode_Penalti', 0)] || '').trim() !== '__KONFIGURASI_WAKTU__';
+    }).map(function (item) {
+      return {
+        code: String(item[index('Kode_Penalti', 0)] || '').trim(),
+        name: String(item[index('Nama_Pelanggaran', 1)] || '').trim(),
+        type: String(item[index('Jenis', 2)] || '').trim().toUpperCase(),
+        points: Number(item[index('Poin_Pengurang', 3)]) || 0,
+        unit: String(item[index('Satuan', 6)] || 'KEJADIAN').trim().toUpperCase(),
+        disqualification: /^(TRUE|1|YA)$/i.test(String(item[index('Diskualifikasi', 7)] || '')),
+        automaticFrom: String(item[index('Otomatis_Dari', 8)] || '').trim().toLowerCase()
+      };
+    });
+    const minimumRaw = cell('Batas_Minimum_Detik', 11);
     return {
-      maxSeconds: Math.max(1, Number(row[4]) || Number((ctx.state.overview || {}).Durasi_Target_Detik) || 480),
-      rate: Math.max(0, Number(row[3]) || 0)
+      maxSeconds: Math.max(1, Number(cell('Interval_Detik', 4)) ||
+        Number((ctx.state.overview || {}).Durasi_Target_Detik) || 480),
+      overtimeRate: Math.max(0, Number(cell('Poin_Pengurang', 3)) || 0),
+      overtimeUnit: String(cell('Satuan', 6) || 'DETIK').toUpperCase(),
+      rounding: String(cell('Pembulatan', 10) || 'TEPAT').toUpperCase(),
+      timePenaltyRealm: String(cell('Ranah_Denda_Waktu', 9) || 'PERINGKAT').toUpperCase(),
+      minSeconds: minimumRaw === '' || minimumRaw == null ? null : Number(minimumRaw),
+      minimumRule: String(cell('Aturan_Bawah_Minimum', 12) || 'NONAKTIF').toUpperCase(),
+      minimumValue: cell('Nilai_Bawah_Minimum', 13) === '' ||
+        cell('Nilai_Bawah_Minimum', 13) == null ? null : Number(cell('Nilai_Bawah_Minimum', 13)),
+      penalties: penalties
     };
   }
 
   function tab4Overtime(duration, settings) {
-    return Math.max(0, Number(duration || 0) - settings.maxSeconds) * settings.rate;
+    const engine = global.RekapHitung && global.RekapHitung.hitungPenalti;
+    if (typeof engine !== 'function') throw new Error('Mesin hitung penalti belum tersedia.');
+    return engine({
+      durationSeconds: duration,
+      time: settings,
+      penalties: [],
+      quantities: {}
+    }).overtime;
   }
 
-  function tab4ScoreStatus(ctx, team, slot) {
-    const scores = tab4Scores(ctx, team, slot);
-    const rubric = tab4Rubric(ctx, team.jenjang);
-    const timer = tab4TimerRow(ctx, team);
-    const status = String(timer[7] || team.status || '').trim().toUpperCase();
-    if (status === 'DQ') return { className: 'badge-coral', label: 'DQ / Masalah', filled: 0, total: rubric.length };
+  function renderTab4PenaltyInputs(settings, quantities, locked) {
+    return ['PERINGKAT', 'UMUM'].map(function (type) {
+      const items = settings.penalties.filter(function (penalty) {
+        return penalty.type === type && penalty.automaticFrom !== 'stopwatch';
+      });
+      if (!items.length) return '';
+      return '<fieldset class="tab4-penalty-list"><legend>Penalti ' + type + '</legend>' +
+        items.map(function (penalty) {
+          const value = Number(quantities[penalty.code]) || 0;
+          const label = penalty.disqualification
+            ? 'Tandai DQ'
+            : 'Jumlah (' + penalty.unit + ') · ' + formatNumber(penalty.points) + ' poin per satuan';
+          return '<label class="tab4-penalty-input"><span><b>' + esc(penalty.name) + '</b><small>' +
+            esc(label) + '</small></span>' + (penalty.disqualification
+              ? '<input type="checkbox" data-penalty-dq="' + esc(penalty.code) + '"' +
+                (value > 0 ? ' checked' : '') + (locked ? ' disabled' : '') + '>'
+              : '<input type="number" min="0" step="1" inputmode="numeric" data-penalty-count="' +
+                esc(penalty.code) + '" value="' + esc(value) + '"' + (locked ? ' disabled' : '') + '>') +
+            '</label>';
+        }).join('') + '</fieldset>';
+    }).join('');
+  }
+
+  function tab4FormGroups(ctx, jenjang) {
+    const groups = Object.create(null);
+    const definitions = [
+      { key: 'PBB_DANTON', label: 'PBB & Danton', order: 0, test: /PBB|DANTON/ },
+      { key: 'VARIASI', label: 'Variasi', order: 1, test: /VARIASI/ },
+      { key: 'FORMASI', label: 'Formasi', order: 2, test: /FORMASI/ },
+      { key: 'KOSTUM', label: 'Kostum', order: 3, test: /KOSTUM/ }
+    ];
+    tab4Aspects(ctx, jenjang).forEach(function (aspect, index) {
+      const key = aspectKey(aspect);
+      let definition = definitions.find(function (item) { return item.test.test(key); });
+      if (!definition) {
+        definition = { key: aspect.code, label: aspect.name, order: 10 + index };
+      }
+      if (!groups[definition.key]) {
+        groups[definition.key] = {
+          key: definition.key,
+          label: definition.label,
+          order: definition.order,
+          aspectCodes: [],
+          juryCount: 1
+        };
+      }
+      groups[definition.key].aspectCodes.push(aspect.code);
+      groups[definition.key].juryCount = Math.max(groups[definition.key].juryCount, aspect.juryCount);
+    });
+    return Object.keys(groups).map(function (key) { return groups[key]; })
+      .sort(function (a, b) { return a.order - b.order; });
+  }
+
+  function tab4FormSlots(ctx, jenjang) {
+    const aspects = tab4Aspects(ctx, jenjang);
+    return tab4FormGroups(ctx, jenjang).reduce(function (slots, group) {
+      for (let slot = 1; slot <= group.juryCount; slot++) {
+        const aspectCodes = group.aspectCodes.filter(function (code) {
+          const aspect = aspects.find(function (item) { return item.code === code; });
+          return aspect && aspect.juryCount >= slot;
+        });
+        if (!aspectCodes.length) continue;
+        slots.push({
+          formKey: group.key,
+          formName: group.label,
+          aspectCodes: aspectCodes,
+          slot: slot
+        });
+      }
+      return slots;
+    }, []);
+  }
+
+  function tab4FormAspectCodes(ctx, form, slot) {
+    return tab4Aspects(ctx, ctx.jenjang).filter(function (aspect) {
+      return form.aspectCodes.indexOf(aspect.code) !== -1 && aspect.juryCount >= slot;
+    }).map(function (aspect) { return aspect.code; });
+  }
+
+  function tab4ScoreStatus(ctx, team, form) {
+    const scores = tab4Scores(ctx, team, form.slot);
+    const rubric = tab4Rubric(ctx, team.jenjang).filter(function (item) {
+      return form.aspectCodes.indexOf(item.aspectCode) !== -1;
+    });
+    if (!rubric.length) {
+      return { className: 'badge-coral', label: 'Form belum disetel', filled: 0, total: 0, complete: false };
+    }
     let filled = 0;
     let invalid = false;
     rubric.forEach(function (item) {
       const value = scores[item.code];
       if (value === undefined || value === '') return;
-      if (value === 'INVALID' || !Number.isFinite(Number(value)) || Number(value) < 0 || Number(value) > item.maxScore) {
+      if (value === 'INVALID' || !Number.isFinite(Number(value)) ||
+          Number(value) < 0 || Number(value) > item.maxScore) {
         invalid = true;
       } else {
         filled++;
       }
     });
-    if (invalid) return { className: 'badge-coral', label: 'Nilai bermasalah', filled: filled, total: rubric.length };
-    if (rubric.length && filled === rubric.length) {
-      return { className: 'badge-emerald', label: 'Lengkap', filled: filled, total: rubric.length };
+    if (invalid) {
+      return { className: 'badge-coral', label: 'Nilai bermasalah', filled: filled, total: rubric.length, complete: false };
     }
-    return { className: 'badge-amber', label: filled ? 'Draf / cek OMR' : 'Belum lengkap', filled: filled, total: rubric.length };
+    if (filled === rubric.length) {
+      return { className: 'badge-emerald', label: 'Lengkap', filled: filled, total: rubric.length, complete: true };
+    }
+    return {
+      className: 'badge-amber',
+      label: filled ? 'Draf / cek OMR' : 'Belum lengkap',
+      filled: filled,
+      total: rubric.length,
+      complete: false
+    };
   }
 
   function tab4AuditRows(ctx) {
-    return rowsOf(ctx, 'Audit_Log').slice().reverse().slice(0, 100);
+    return rowsOf(ctx, 'Audit_Log').slice().reverse();
   }
 
-  function renderTab4Matrix(ctx, teams, slots, claims, finalMap) {
+  function tab4AuditForForm(ctx, team, form) {
+    const actions = ['INPUT_NILAI_MANUAL', 'INPUT_NILAI_KERTAS', 'INPUT_NILAI_OMR',
+      'REVISI_NILAI_RESMI', 'KIRIM_NILAI_JURI'];
+    return tab4AuditRows(ctx).find(function (row) {
+      if (actions.indexOf(String(row[3] || '').trim()) === -1) return false;
+      const parts = String(row[5] || '').split('|');
+      if (parts[0] === 'FINAL_TIM') {
+        if (parts[1] !== team.jenjang || parts[2] !== team.noTampil ||
+            parts[3] !== 'J' + form.slot) return false;
+        const formData = /^FORM=(.*)$/.exec(parts[5] || '');
+        return !formData || form.aspectCodes.some(function (code) {
+          return formData[1].split(',').indexOf(code) !== -1;
+        });
+      }
+      return parts[0] === 'JURI_SUBMISSION' && parts[1] === team.jenjang &&
+        parts[2] === team.noTampil && Number(parts[3]) === Number(form.slot);
+    }) || null;
+  }
+
+  function tab4AuditForTimer(ctx, team, actions) {
+    return tab4AuditRows(ctx).find(function (row) {
+      if (actions.indexOf(String(row[3] || '').trim()) === -1) return false;
+      const parts = String(row[5] || '').split('|');
+      return parts[0] === team.noTampil && parts[1] === team.jenjang;
+    }) || null;
+  }
+
+  function tab4AuditAttribution(ctx, team, slot, row, kind) {
+    if (!row) return '';
+    const role = String(row[2] || '').toUpperCase();
+    const username = String(row[1] || 'pengguna');
+    let source = kind;
+    if (kind === 'form') {
+      const sourceMatch = /(?:^|\|)SUMBER=([^|]+)/.exec(String(row[5] || ''));
+      source = role === 'JURI' ? 'Juri Online' :
+        sourceMatch ? (sourceMatch[1] === 'KERTAS' ? 'Kertas' :
+          sourceMatch[1] === 'OMR' ? 'OMR' : 'Manual') : 'Input';
+      return source + ' · diinput oleh ' + username + ' · atas nama ' +
+        tab4JuriName(ctx, slot, team.jenjang);
+    }
+    const timerSource = role === 'STOPWATCH' ? 'Stopwatch'
+      : role === 'JURI' ? 'Juri Pengurangan' : 'Manual';
+    return timerSource + ' · diinput oleh ' + username;
+  }
+
+  function tab4PenaltyStatus(ctx, team, settings) {
+    const manualPenalties = settings.penalties.filter(function (penalty) {
+      return penalty.automaticFrom !== 'stopwatch';
+    });
+    const timer = tab4TimerRow(ctx, team);
+    const status = String(timer[7] || '').trim().toUpperCase();
+    const audit = tab4AuditForTimer(ctx, team, [
+      'SIMPAN_PENALTI_JURI', 'SIMPAN_PENALTI_MANUAL', 'SIMPAN_TIMER_LAPANGAN', 'REVISI_TIMER_LAPANGAN'
+    ]);
+    if (status === 'DQ') {
+      return { className: 'badge-coral', label: 'DQ', complete: true, attribution: tab4AuditAttribution(ctx, team, 0, audit, 'timer') };
+    }
+    if (!manualPenalties.length) {
+      return { className: 'badge-emerald', label: 'Tidak ada penalti', complete: true, attribution: '' };
+    }
+    if (!audit) {
+      return { className: 'badge-amber', label: 'Belum diperiksa', complete: false, attribution: '' };
+    }
+    return {
+      className: 'badge-emerald',
+      label: 'Tersimpan',
+      complete: true,
+      attribution: tab4AuditAttribution(ctx, team, 0, audit, 'timer')
+    };
+  }
+
+  function tab4TimeStatus(ctx, team) {
+    const timer = tab4TimerRow(ctx, team);
+    const status = String(timer[7] || '').trim().toUpperCase();
+    const audit = tab4AuditForTimer(ctx, team, ['SIMPAN_TIMER_LAPANGAN', 'REVISI_TIMER_LAPANGAN']);
+    const duration = Number(timer[5]) || 0;
+    if (status === 'DQ') {
+      return { className: 'badge-coral', label: 'DQ', complete: true, attribution: tab4AuditAttribution(ctx, team, 0, audit, 'timer') };
+    }
+    if (status === 'SELESAI') {
+      return {
+        className: 'badge-emerald',
+        label: formatDuration(duration),
+        complete: true,
+        attribution: tab4AuditAttribution(ctx, team, 0, audit, 'timer')
+      };
+    }
+    return {
+      className: 'badge-amber',
+      label: status === 'BERJALAN' ? 'Berjalan' : 'Belum dicatat',
+      complete: false,
+      attribution: tab4AuditAttribution(ctx, team, 0, audit, 'timer')
+    };
+  }
+
+  function renderTab4Matrix(ctx, teams, slots, claims, finalMap, timerSettings) {
     const rows = teams.map(function (team) {
       const teamKey = tab4TeamKey(team.jenjang, team.noTampil);
       const finalized = finalMap[teamKey];
       const locked = Boolean(finalized || tab4EventValidated(ctx));
-      const cells = slots.map(function (slot) {
-        const scoreStatus = tab4ScoreStatus(ctx, team, slot);
-        const claim = claims[tab4ClaimKey(team.jenjang, team.noTampil, slot)];
-        return '<td><span class="badge ' + scoreStatus.className + '">' +
-          scoreStatus.filled + '/' + scoreStatus.total + ' • ' + esc(scoreStatus.label) + '</span>' +
-          (claim ? '<small class="tab4-claim">Sedang diinput oleh ' + esc(claim.nama || claim.username) +
-            '<br>Sampai ' + esc(new Date(claim.expiresAt).toLocaleTimeString('id-ID')) + '</small>' : '') +
+      const scoreStates = slots.map(function (form) {
+        const scoreStatus = Object.assign({}, tab4ScoreStatus(ctx, team, form));
+        const audit = tab4AuditForForm(ctx, team, form);
+        if (audit && String(audit[3] || '').trim() === 'INPUT_NILAI_OMR' && scoreStatus.complete) {
+          scoreStatus.className = 'badge-amber';
+          scoreStatus.label = 'Perlu cek OMR';
+          scoreStatus.complete = false;
+        }
+        return scoreStatus;
+      });
+      const penaltyState = tab4PenaltyStatus(ctx, team, timerSettings);
+      const timeState = tab4TimeStatus(ctx, team);
+      const savedCount = scoreStates.filter(function (state) { return state.complete; }).length +
+        (penaltyState.complete ? 1 : 0) + (timeState.complete ? 1 : 0);
+      const totalForms = slots.length + 2;
+      const readyForFinal = String(tab4TimerRow(ctx, team)[7] || '').toUpperCase() === 'DQ' ||
+        savedCount === totalForms;
+      const cells = slots.map(function (form, index) {
+        const claim = claims[tab4ClaimKey(team.jenjang, team.noTampil, form.slot)];
+        const audit = tab4AuditForForm(ctx, team, form);
+        const scoreStatus = scoreStates[index];
+        const label = form.formName + ' J' + form.slot;
+        const attribution = tab4AuditAttribution(ctx, team, form.slot, audit, 'form');
+        return '<td data-label="' + esc(label) + '"><span class="badge ' + scoreStatus.className + '">' +
+          scoreStatus.filled + '/' + scoreStatus.total + ' · ' + esc(scoreStatus.label) + '</span>' +
+          (claim ? '<small class="tab4-claim">Sedang diinput oleh ' +
+            esc(claim.nama || claim.username) + '</small>' : '') +
+          (attribution ? '<small class="tab4-attribution">' + esc(attribution) + '</small>' : '') +
           '<button type="button" class="btn btn-sm btn-outline tab4-cell-input" data-tab4-manual="' +
-            esc(team.noTampil) + '" data-tab4-slot="' + slot + '"' +
-            (locked && ctx.peran !== 'SUPERADMIN' ? ' disabled' : '') + '>' +
+            esc(team.noTampil) + '" data-tab4-slot="' + form.slot + '" data-tab4-form="' +
+            esc(form.formKey) + '"' + (locked && ctx.peran !== 'SUPERADMIN' ? ' disabled' : '') + '>' +
             (locked && ctx.peran === 'SUPERADMIN' ? 'Revisi' : 'Input') + '</button></td>';
       }).join('');
-      const timer = tab4TimerRow(ctx, team);
-      const timerStatus = String(timer[7] || team.status || 'BELUM').toUpperCase();
-      return '<tr><th scope="row">' + esc(team.noTampil) + '</th><td>' +
-        esc(team.name || team.school || '-') + '</td><td>' + esc(team.school || '-') + '</td>' +
-        cells + '<td><span class="badge ' + (finalized ? 'badge-emerald' : 'badge-steel') + '">' +
-          (finalized ? 'Final' : esc(timerStatus)) + '</span></td><td>' +
-          (finalized ? '<span class="hint">' + esc(finalized.username || 'Terkunci') + '</span>' :
-            '<button type="button" class="btn btn-sm btn-outline" data-tab4-finalize="' +
-              esc(team.noTampil) + '">Validasi Final</button>') +
-        '</td></tr>';
+      const summaryName = (team.name || team.school || '-') + (team.regu ? ' (' + team.regu + ')' : '');
+      const rowHead = '<th scope="row" class="tab4-team-identity"><strong>' + esc(team.noTampil) +
+        ' · ' + esc(summaryName) + '</strong><small>' + esc(team.school || '') + '</small>' +
+        '<span class="tab4-saved-count">' + savedCount + '/' + totalForms + ' form tersimpan</span></th>';
+      const penaltyCell = '<td data-label="Pengurangan"><span class="badge ' + penaltyState.className + '">' +
+        esc(penaltyState.label) + '</span>' + (penaltyState.attribution
+          ? '<small class="tab4-attribution">' + esc(penaltyState.attribution) + '</small>' : '') +
+        '<button type="button" class="btn btn-sm btn-outline" data-tab4-select-team="' +
+          esc(team.noTampil) + '">Buka panel</button></td>';
+      const timeCell = '<td data-label="Waktu"><span class="badge ' + timeState.className + '">' +
+        esc(timeState.label) + '</span>' + (timeState.attribution
+          ? '<small class="tab4-attribution">' + esc(timeState.attribution) + '</small>' : '') +
+        '<button type="button" class="btn btn-sm btn-outline" data-tab4-select-team="' +
+          esc(team.noTampil) + '">Buka panel</button></td>';
+      const validationCell = '<td data-label="Validasi">' +
+        (finalized ? '<span class="badge badge-emerald">Final</span><small class="tab4-attribution">' +
+          esc(finalized.username || 'Terkunci') + '</small>' :
+          '<button type="button" class="btn btn-sm btn-outline" data-tab4-finalize="' +
+            esc(team.noTampil) + '"' + (readyForFinal ? '' : ' disabled') +
+            '>Validasi Final Tim</button>') + '</td>';
+      return '<tr>' + rowHead + cells + penaltyCell + timeCell + validationCell + '</tr>';
     }).join('');
+    const emptyCols = slots.length + 4;
     return '<div class="table-wrap tab4-matrix-wrap"><table class="tbl tab4-matrix"><thead><tr>' +
-      '<th>No. Tampil</th><th>Nama Tim</th><th>Sekolah</th>' +
-      slots.map(function (slot) {
-        return '<th>J' + slot + '<small>' + esc(tab4JuriName(ctx, slot, ctx.jenjang)) + '</small></th>';
-      }).join('') + '<th>Timer / Status</th><th>Validasi</th></tr></thead><tbody>' +
-      (rows || '<tr><td colspan="' + (5 + slots.length) + '">Belum ada peserta pada jenjang ini.</td></tr>') +
+      '<th>Tim · n/N form tersimpan</th>' +
+      slots.map(function (form) {
+        return '<th>' + esc(form.formName + ' J' + form.slot) + '<small>' +
+          esc(tab4JuriName(ctx, form.slot, ctx.jenjang)) + '</small></th>';
+      }).join('') + '<th>Pengurangan</th><th>Waktu</th><th>Validasi</th></tr></thead><tbody>' +
+      (rows || '<tr><td colspan="' + emptyCols + '">Belum ada peserta pada jenjang ini.</td></tr>') +
       '</tbody></table></div>';
+  }
+
+  function renderTab4TeamSummary(ctx, team, settings) {
+    if (!team) return '<section class="card"><h3>Pemeriksaan total per aspek</h3>' +
+      '<p class="hint">Belum ada tim untuk diringkas.</p></section>';
+    const aspects = tab4Aspects(ctx, team.jenjang);
+    const rubric = tab4Rubric(ctx, team.jenjang);
+    const totals = Object.create(null);
+    const rows = aspects.map(function (aspect) {
+      const items = rubric.filter(function (item) { return item.aspectCode === aspect.code; });
+      let total = 0;
+      let filled = 0;
+      let expected = items.length * aspect.juryCount;
+      for (let slot = 1; slot <= aspect.juryCount; slot++) {
+        const scores = tab4Scores(ctx, team, slot);
+        items.forEach(function (item) {
+          const value = scores[item.code];
+          if (value === undefined || value === '' || value === 'INVALID' ||
+              !Number.isFinite(Number(value))) return;
+          total += Number(value);
+          filled++;
+        });
+      }
+      const bucket = aspectKey(aspect);
+      if (bucket.indexOf('PBB') !== -1) totals.PBB = (totals.PBB || 0) + total;
+      if (bucket.indexOf('DANTON') !== -1) totals.DANTON = (totals.DANTON || 0) + total;
+      if (bucket.indexOf('VARIASI') !== -1) totals.VARIASI = (totals.VARIASI || 0) + total;
+      if (bucket.indexOf('FORMASI') !== -1) totals.FORMASI = (totals.FORMASI || 0) + total;
+      if (bucket.indexOf('KOSTUM') !== -1) totals.KOSTUM = (totals.KOSTUM || 0) + total;
+      const max = items.reduce(function (sum, item) { return sum + (Number(item.maxScore) || 0); }, 0) *
+        aspect.juryCount;
+      return '<tr><th scope="row">' + esc(aspect.name) + '</th><td class="tabular-nums">' +
+        esc(formatNumber(total)) + ' / ' + esc(formatNumber(max)) + '</td><td>' +
+        '<span class="badge ' + (expected > 0 && filled === expected ? 'badge-emerald' : 'badge-amber') +
+        '">' + filled + '/' + expected + ' butir</span></td></tr>';
+    }).join('');
+    const timerRow = tab4TimerRow(ctx, team);
+    const quantities = tab4ManualPenaltyQuantities(ctx, timerRow);
+    const duration = Number(timerRow[5]) || 0;
+    const penalty = global.RekapHitung.hitungPenalti({
+      durationSeconds: duration,
+      time: settings,
+      penalties: settings.penalties,
+      quantities: quantities
+    });
+    const rank = (totals.PBB || 0) + (totals.DANTON || 0) - penalty.peringkat;
+    const general = rank + (totals.VARIASI || 0) + (totals.FORMASI || 0) +
+      (totals.KOSTUM || 0) - penalty.umum;
+    const rankTotal = penalty.scoreCaps.PERINGKAT == null
+      ? rank : Math.min(rank, penalty.scoreCaps.PERINGKAT);
+    const generalTotal = penalty.scoreCaps.UMUM == null
+      ? general : Math.min(general, penalty.scoreCaps.UMUM);
+    const teamName = (team.name || team.school || '-') + (team.regu ? ' (' + team.regu + ')' : '');
+    return '<section class="card tab4-aspect-summary"><div class="card-title"><h3>Pemeriksaan total per aspek</h3>' +
+      '<span class="badge badge-steel">' + esc(team.noTampil + ' · ' + teamName) + '</span></div>' +
+      '<div class="table-wrap"><table class="tbl"><thead><tr><th>Aspek</th><th>Total tim</th>' +
+      '<th>Kelengkapan</th></tr></thead><tbody>' + (rows ||
+        '<tr><td colspan="3">Belum ada aspek penilaian.</td></tr>') + '</tbody></table></div>' +
+      '<div class="tab4-total-checks"><p><span>Total Peringkat</span><strong class="tabular-nums">' +
+      esc(formatNumber(rankTotal)) + '</strong></p><p><span>Total Umum</span><strong class="tabular-nums">' +
+      esc(formatNumber(generalTotal)) + '</strong></p></div></section>';
   }
 
   function renderTab4Unlocks(ctx) {
@@ -1081,47 +2008,86 @@
 
   function manualEditorMarkup(ctx) {
     if (!tab4State.claim) return '';
-    const team = tab4Teams(ctx, ctx.jenjang).find(function (item) { return item.noTampil === tab4State.editorTeam; });
+    const teams = tab4Teams(ctx, ctx.jenjang);
+    const teamIndex = teams.findIndex(function (item) { return item.noTampil === tab4State.editorTeam; });
+    const team = teamIndex >= 0 ? teams[teamIndex] : null;
     const aspects = tab4Aspects(ctx, ctx.jenjang);
-    const aspect = aspects.find(function (item) { return item.code === tab4State.editorAspect; }) || aspects[0];
-    if (!team || !aspect) return '';
-    const items = tab4Rubric(ctx, ctx.jenjang).filter(function (item) { return item.aspectCode === aspect.code; });
+    const forms = tab4FormGroups(ctx, ctx.jenjang);
+    const form = forms.find(function (item) { return item.key === tab4State.editorFormKey; }) || forms[0];
+    if (!team || !form) return '';
+    const formAspectCodes = tab4FormAspectCodes(ctx, form, tab4State.editorSlot);
+    const formAspects = aspects.filter(function (item) { return formAspectCodes.indexOf(item.code) !== -1; });
+    const items = tab4Rubric(ctx, ctx.jenjang).filter(function (item) {
+      return formAspectCodes.indexOf(item.aspectCode) !== -1;
+    });
     const finalized = Boolean(tab4FinalMap(ctx)[tab4TeamKey(team.jenjang, team.noTampil)] ||
       tab4EventValidated(ctx));
-    const buttons = aspect.type === 'TOMBOL'
-      ? '<div class="tab4-score-cards">' + items.map(function (item) {
-        return '<fieldset class="tab4-score-card"><legend>' + esc(item.name) +
-          '<small>Maks. ' + esc(item.maxScore) + '</small></legend><div class="juri-score-options">' +
-          Array.from({ length: aspect.columns }, function (_, index) {
-            const score = index + 1;
-            const active = Number(tab4State.editorScores[item.code]) === score;
-            return '<button type="button" class="juri-score-pill' + (active ? ' is-selected' : '') +
-              '" data-tab4-score="' + score + '" data-tab4-code="' + esc(item.code) + '"' +
-              ' aria-pressed="' + (active ? 'true' : 'false') + '">' + score + '</button>';
-          }).join('') + '</div></fieldset>';
-      }).join('') + '</div>'
-      : '<label class="field"><span>Tempel nilai berurutan (' + items.length +
-        ' angka, pisahkan dengan baris atau koma)</span><textarea class="input tab4-bulk-scores" rows="8" ' +
-        'placeholder="Contoh: 8&#10;9&#10;10">' +
-        esc(items.map(function (item) {
-          const value = tab4State.editorScores[item.code];
-          return value === undefined || value === '' ? '' : formatNumber(value);
-        }).join('\n')) + '</textarea></label>';
+    const editorContent = formAspects.map(function (aspect) {
+      const aspectItems = items.filter(function (item) { return item.aspectCode === aspect.code; });
+      if (aspect.type === 'MANUAL') {
+        return '<section class="tab4-editor-aspect"><h4>' + esc(aspect.name) + '</h4>' +
+          '<label class="field"><span>Nilai untuk ' + aspectItems.length +
+          ' butir (pisahkan dengan baris atau koma)</span><textarea class="input tab4-bulk-scores" ' +
+          'data-tab4-bulk-aspect="' + esc(aspect.code) + '" rows="6" placeholder="Contoh: 8&#10;9&#10;10">' +
+          esc(tab4State.editorBulkDrafts[tab4EditorDraftKey(team, tab4State.editorSlot, form.key) +
+            '|' + aspect.code] || aspectItems.map(function (item) {
+            const value = tab4State.editorScores[item.code];
+            return value === undefined || value === '' ? '' : formatNumber(value);
+          }).join('\n')) + '</textarea></label></section>';
+      }
+      return '<section class="tab4-editor-aspect"><h4>' + esc(aspect.name) + '</h4>' +
+        '<div class="tab4-score-cards">' + aspectItems.map(function (item) {
+          return '<fieldset class="tab4-score-card"><legend>' + esc(item.name) +
+            '<small>Maks. ' + esc(item.maxScore) + '</small></legend><div class="juri-score-options">' +
+            [0].concat(item.choices.length ? item.choices :
+              Array.from({ length: aspect.columns }, function (_, index) { return index + 1; }))
+              .map(function (score, optionIndex) {
+                const groupLabel = Number(score) === 0 ? '0' : String(item.choiceGroups[optionIndex - 1] || '');
+                const group = aspect.groups.find(function (entry) { return entry.label === groupLabel; });
+                const tone = Number(score) === 0 ? 'steel' : group && group.color || 'steel';
+                const active = Number(tab4State.editorScores[item.code]) === score;
+                return '<button type="button" class="juri-score-pill ' +
+                  (CHOICE_COLOR_CLASSES[tone] || CHOICE_COLOR_CLASSES.steel) +
+                  (active ? ' is-selected' : '') + '" data-tab4-score="' + score +
+                  '" data-tab4-code="' + esc(item.code) + '" aria-pressed="' +
+                  (active ? 'true' : 'false') + '"><span>' + esc(score) + '</span>' +
+                  (groupLabel !== '0' ? '<small>' + esc(groupLabel) + '</small>' : '') + '</button>';
+              }).join('') + '</div></fieldset>';
+        }).join('') + '</div></section>';
+    }).join('');
     return '<div class="tab4-modal-backdrop"><section class="tab4-modal card" role="dialog" aria-modal="true" ' +
       'aria-labelledby="tab4-editor-title"><div class="card-title"><h3 id="tab4-editor-title">' +
-      (finalized ? 'Revisi Nilai Resmi' : 'Input Nilai Manual') + '</h3>' +
+      (finalized ? 'Revisi Nilai Resmi' : 'Input Nilai Kertas / OMR') + '</h3>' +
       '<button type="button" class="btn btn-sm btn-outline" data-tab4-close>Keluar</button></div>' +
-      '<p class="hint">' + esc(team.noTampil + ' — ' + (team.name || team.school)) + ' · J' +
+      '<p class="hint">' + esc(team.noTampil + ' — ' + (team.name || team.school) +
+        (team.regu ? ' (' + team.regu + ')' : '')) + ' · ' + esc(form.label) + ' · J' +
       tab4State.editorSlot + ' · claim aktif sampai ' +
       esc(new Date(tab4State.claim.expiresAt).toLocaleTimeString('id-ID')) + '</p>' +
-      '<label class="field"><span>Aspek / Kategori</span><select class="input" id="tab4-editor-aspect">' +
-      aspects.map(function (item) {
-        return '<option value="' + esc(item.code) + '"' + (item.code === aspect.code ? ' selected' : '') +
-          '>' + esc(item.name + ' (' + item.type + ')') + '</option>';
-      }).join('') + '</select></label>' +
-      (aspect.type === 'TOMBOL'
-        ? '<p class="hint">Gunakan tombol panah untuk berpindah nilai, Enter untuk memilih, dan Tab untuk pindah kontrol.</p>'
-        : '') + buttons +
+      '<div class="tab4-form-tabs" role="tablist" aria-label="Pilih form penilaian">' +
+        forms.filter(function (item) {
+          return tab4FormAspectCodes(ctx, item, tab4State.editorSlot).length > 0;
+        }).map(function (item) {
+          return '<button type="button" class="tab4-form-tab' +
+            (item.key === form.key ? ' is-active' : '') + '" role="tab" aria-selected="' +
+            (item.key === form.key ? 'true' : 'false') + '" data-tab4-editor-form="' +
+            esc(item.key) + '">' + esc(item.label) + '</button>';
+        }).join('') + '</div>' +
+      '<label class="field"><span>Sumber nilai</span><select class="input" id="tab4-editor-source">' +
+        '<option value="KERTAS"' + (tab4State.editorSource === 'KERTAS' ? ' selected' : '') +
+          '>Lembar kertas</option><option value="OMR"' +
+          (tab4State.editorSource === 'OMR' ? ' selected' : '') + '>Hasil OMR</option></select></label>' +
+      '<p class="hint">Diinput oleh ' + esc((ctx.session && (ctx.session.nama || ctx.session.username)) || 'pengguna') +
+        ' atas nama ' + esc(tab4JuriName(ctx, tab4State.editorSlot, team.jenjang)) +
+        '. Nilai disimpan per butir sesuai form Juri.</p>' +
+      '<div class="tab4-editor-team-nav"><button type="button" class="btn btn-outline" data-tab4-editor-team="-1"' +
+        (teamIndex <= 0 ? ' disabled' : '') + '>Kembali ke tim sebelumnya</button>' +
+        '<span>Tim ' + (teamIndex + 1) + ' dari ' + teams.length + '</span>' +
+        '<button type="button" class="btn btn-outline" data-tab4-editor-team="1"' +
+        (teamIndex < 0 || teamIndex >= teams.length - 1 ? ' disabled' : '') +
+        '>Tim berikutnya</button></div>' +
+      (formAspects.some(function (item) { return item.type === 'TOMBOL'; })
+        ? '<p class="hint">Pilih nilai memakai tombol; tombol panah untuk navigasi keyboard.</p>' : '') +
+      editorContent +
       (finalized && ctx.peran === 'SUPERADMIN'
         ? '<label class="field"><span>Alasan revisi wajib</span><textarea class="input" id="tab4-revision-reason" rows="2"></textarea></label>'
         : '') +
@@ -1143,7 +2109,8 @@
     tab4State.panel = panel;
     tab4State.ctx = ctx;
     const teams = tab4Teams(ctx, ctx.jenjang);
-    const slots = Array.from({ length: tab4JuryCount(ctx, ctx.jenjang) }, function (_, index) { return index + 1; });
+    const forms = tab4FormGroups(ctx, ctx.jenjang);
+    const slots = tab4FormSlots(ctx, ctx.jenjang);
     const claims = tab4ClaimMap(ctx);
     const finalMap = tab4FinalMap(ctx);
     if (!teams.some(function (team) { return team.noTampil === tab4State.timerTeam; })) {
@@ -1156,15 +2123,30 @@
     const duration = Number(timerRow[5]) || 0;
     const storedPenalty = Number(timerRow[6]) || 0;
     const storedPenaltyTypes = tab4TimerPenalties(ctx, timerRow);
-    const manualPenaltyPeringkat = storedPenaltyTypes.peringkat;
-    const manualPenaltyUmum = Math.max(0,
-      storedPenaltyTypes.umum - tab4Overtime(duration, timerSettings));
+    const manualPenaltyQuantities = selectedTimerTeam
+      ? tab4ManualPenaltyQuantities(ctx, timerRow) : Object.create(null);
+    const timeResult = global.RekapHitung.hitungPenalti({
+      durationSeconds: duration,
+      time: timerSettings,
+      penalties: timerSettings.penalties,
+      quantities: manualPenaltyQuantities
+    });
+    const minimumImpact = timeResult.belowMinimum > 0
+      ? ' · potongan minimum: ' + formatNumber(timeResult.belowMinimum) + ' poin'
+      : timeResult.scoreCaps[timerSettings.timePenaltyRealm] != null
+        ? ' · batas nilai: ' + formatNumber(timeResult.scoreCaps[timerSettings.timePenaltyRealm])
+        : '';
     const isSuperAdmin = ctx.peran === 'SUPERADMIN';
     const isLocked = selectedTimerTeam && Boolean(
       finalMap[tab4TeamKey(selectedTimerTeam.jenjang, selectedTimerTeam.noTampil)] || tab4EventValidated(ctx)
     );
+    const timerWasSaved = ['SELESAI', 'DQ'].indexOf(String(timerRow[7] || '').toUpperCase()) !== -1;
+    const canCorrectTimer = ctx.peran === 'SUPERADMIN' || ctx.peran === 'PENYELENGGARA';
+    const showTimerReason = Boolean((isLocked && isSuperAdmin) || (timerWasSaved && canCorrectTimer));
     const timerRunning = String(timerRow[7] || '').toUpperCase() === 'BERJALAN';
-    panel.innerHTML = '<div class="tab4-dashboard">' +
+    panel.innerHTML = '<div class="section-head dashboard-section-head"><div class="section-head-copy">' +
+      '<span class="eyebrow">PEMANTAUAN PENILAIAN</span><h2 class="display">REKAPITULASI NILAI</h2></div></div>' +
+      '<div class="tab4-dashboard">' +
       '<section class="card tab4-heading"><div><h2>Rekapitulasi Nilai</h2>' +
       '<p class="hint">Pemantauan per peserta dan slot Juri · pembaruan berkala setiap 15 detik.</p></div>' +
       '<div class="tab4-method"><span>Metode: <b>' + (method === 'KERTAS' ? 'Kertas' : 'Digital') + '</b></span>' +
@@ -1175,18 +2157,21 @@
         '<article class="card tab4-entry-card"><h3>Juri Online (JJJ)</h3><p>Juri mengisi nilai dari layar khusus; status kiriman tampil pada matriks.</p></article>' +
         '<article class="card tab4-entry-card"><h3>Pemindai OMR</h3><p>Masuk ke modul pemindai kertas.</p>' +
           '<button type="button" class="btn btn-outline" data-tab4-omr>Buka Pemindai OMR</button></article>' +
-        '<article class="card tab4-entry-card"><h3>Input Manual</h3><p>Pilih slot Juri, lalu gunakan kartu tombol atau input massal aspek MANUAL.</p>' +
+        '<article class="card tab4-entry-card"><h3>Pintu Input Kertas</h3><p>Masukkan nilai per form dan atas nama Juri yang tercetak pada lembar.</p>' +
           '<button type="button" class="btn btn-navy" data-tab4-manual="' +
-            esc(teams[0] ? teams[0].noTampil : '') + '" data-tab4-slot="1" ' +
-            (teams.length ? '' : 'disabled') + '>Input Nilai</button></article>' +
+            esc(teams[0] ? teams[0].noTampil : '') + '" data-tab4-slot="1" data-tab4-form="' +
+            esc(forms[0] ? forms[0].key : '') + '"' +
+            (teams.length && forms.length ? '' : ' disabled') + '>Input dari Kertas / OMR</button></article>' +
       '</section>' +
-      '<section class="card"><div class="card-title"><h3>Matriks Nilai per Tim × Juri</h3>' +
+      '<section class="card"><div class="card-title"><h3>Matriks Tim × Form</h3>' +
       '<span class="badge badge-emerald">Emerald: lengkap</span><span class="badge badge-amber">Amber: draf / cek OMR</span>' +
       '<span class="badge badge-coral">Coral: nilai bermasalah / DQ</span></div>' +
-      renderTab4Matrix(ctx, teams, slots, claims, finalMap) + '</section>' +
-      '<section class="card tab4-timer"><div class="card-title"><h3>Stopwatch Timer &amp; Pelanggaran Lapangan / DP</h3>' +
-      '<span class="badge badge-steel">Batas ' + timerSettings.maxSeconds + ' dtk · tarif ' +
-      esc(formatNumber(timerSettings.rate)) + ' poin/dtk</span></div>' +
+      renderTab4Matrix(ctx, teams, slots, claims, finalMap, timerSettings) + '</section>' +
+      renderTab4TeamSummary(ctx, selectedTimerTeam, timerSettings) +
+      '<section class="card tab4-timer"><div class="card-title"><h3>Pengurangan, DQ &amp; Waktu Tampil</h3>' +
+      '<span class="badge badge-steel">Batas ' + esc(formatDuration(timerSettings.maxSeconds)) + ' · tarif ' +
+      esc(formatNumber(timerSettings.overtimeRate)) + ' poin/' + esc(timerSettings.overtimeUnit.toLowerCase()) +
+      ' · ranah ' + esc(timerSettings.timePenaltyRealm) + '</span></div>' +
       '<div class="tab4-timer-controls"><label class="field"><span>Pilih tim</span><select class="input" id="tab4-timer-team">' +
         teams.map(function (team) {
           return '<option value="' + esc(team.noTampil) + '"' +
@@ -1196,10 +2181,7 @@
         '<div class="tab4-clock" id="tab4-clock" data-start="' + esc(timerRow[3] || '') +
           '" data-status="' + esc(timerRow[7] || 'BELUM') + '" data-duration="' + duration + '">' +
           '00:00:00</div>' +
-        '<label class="field"><span>Penalti Peringkat manual (poin)</span><input class="input" id="tab4-penalty-rank" type="number" min="0" step="0.01" value="' +
-          esc(manualPenaltyPeringkat) + '"></label>' +
-        '<label class="field"><span>Penalti Umum manual (poin)</span><input class="input" id="tab4-penalty-general" type="number" min="0" step="0.01" value="' +
-          esc(manualPenaltyUmum) + '"></label>' +
+        renderTab4PenaltyInputs(timerSettings, manualPenaltyQuantities, Boolean(isLocked && !isSuperAdmin)) +
         '<div class="tab4-timer-actions"><button type="button" class="btn btn-navy" data-tab4-timer="start"' +
           ((isLocked && !isSuperAdmin) || timerRunning ? ' disabled' : '') + '>Mulai</button>' +
           '<button type="button" class="btn btn-outline" data-tab4-timer="stop"' +
@@ -1210,10 +2192,17 @@
           (isLocked && !isSuperAdmin ? ' disabled' : '') + '>DQ</button></div>' +
           '<button type="button" class="btn btn-outline" data-tab4-timer="penalty"' +
           (isLocked && !isSuperAdmin ? ' disabled' : '') + '>Simpan Penalti</button>' +
-        (isLocked && isSuperAdmin ? '<label class="field"><span>Alasan revisi timer wajib</span>' +
-          '<input class="input" id="tab4-timer-reason" maxlength="500"></label>' : '') +
-        '<p class="hint">Durasi saat ini: ' + duration + ' dtk · denda waktu (Penalti Umum): ' +
-          esc(formatNumber(tab4Overtime(duration, timerSettings))) + ' · total tersimpan: ' +
+        (showTimerReason ? '<label class="field"><span>Alasan koreksi/revisi timer wajib</span>' +
+          '<input class="input" id="tab4-timer-reason" maxlength="500" required></label>' : '') +
+        '<p class="hint">Durasi saat ini: ' + esc(formatDuration(duration)) + ' · denda waktu (' +
+          esc(timerSettings.timePenaltyRealm) + '): ' + esc(formatNumber(timeResult.overtime)) +
+          esc(minimumImpact) +
+          (selectedTimerTeam ? ' · ' + esc(tab4AuditAttribution(ctx, selectedTimerTeam, 0,
+            tab4AuditForTimer(ctx, selectedTimerTeam, ['SIMPAN_TIMER_LAPANGAN', 'REVISI_TIMER_LAPANGAN']),
+            'timer')) : '') +
+          ' · Penalti Peringkat tersimpan: ' + esc(formatNumber(storedPenaltyTypes.peringkat)) +
+          ' · Penalti Umum tersimpan: ' + esc(formatNumber(storedPenaltyTypes.umum)) +
+          ' · total tersimpan: ' +
           esc(formatNumber(storedPenalty)) + ' poin.</p></div></section>' +
       (isSuperAdmin ? renderTab4Unlocks(ctx) : '') +
       (isSuperAdmin ? renderTab4Audit(ctx) : '') +
@@ -1313,28 +2302,74 @@
     }
   }
 
-  async function openTab4Editor(ctx, noTampil, slot) {
+  function tab4EditorDraftKey(team, slot, formKey) {
+    return [team.jenjang, team.noTampil, slot, formKey].join('|');
+  }
+
+  function captureTab4BulkDraft(panel, ctx) {
+    const form = tab4FormGroups(ctx, ctx.jenjang).find(function (item) {
+      return item.key === tab4State.editorFormKey;
+    });
+    if (!form) return;
+    const team = { jenjang: ctx.jenjang, noTampil: tab4State.editorTeam };
+    const key = tab4EditorDraftKey(team, tab4State.editorSlot, form.key);
+    panel.querySelectorAll('[data-tab4-bulk-aspect]').forEach(function (input) {
+      const aspectCode = input.getAttribute('data-tab4-bulk-aspect');
+      const aspectItems = tab4Rubric(ctx, ctx.jenjang).filter(function (item) {
+        return item.aspectCode === aspectCode;
+      });
+      tab4State.editorBulkDrafts[key + '|' + aspectCode] = input.value;
+      const values = input.value.trim()
+        ? input.value.trim().split(/[,\s;]+/).filter(Boolean).map(parseNumber)
+        : [];
+      if (values.length === aspectItems.length &&
+          values.every(function (value) { return Number.isFinite(value); })) {
+        aspectItems.forEach(function (item, index) {
+          tab4State.editorScores[item.code] = values[index];
+        });
+      }
+    });
+  }
+
+  async function openTab4Editor(ctx, noTampil, slot, formKey) {
     const team = tab4Teams(ctx, ctx.jenjang).find(function (item) { return item.noTampil === noTampil; });
     if (!team) return;
     if (tab4State.claim) await releaseTab4Claim(tab4State.claim);
     if (tab4State.claimTimer !== null) global.clearInterval(tab4State.claimTimer);
     tab4State.claim = null;
     tab4State.editorTeam = noTampil;
-    tab4State.editorSlot = Number(slot) || 1;
-    const aspects = tab4Aspects(ctx, ctx.jenjang);
-    tab4State.editorAspect = aspects[0] ? aspects[0].code : '';
+    const forms = tab4FormGroups(ctx, ctx.jenjang);
+    const form = forms.find(function (item) { return item.key === formKey; }) || forms[0];
+    if (!form) throw new Error('Form penilaian tidak tersedia.');
+    if (tab4State.editorFormKey && tab4State.editorTeam) {
+      const previousKey = tab4EditorDraftKey(
+        { jenjang: ctx.jenjang, noTampil: tab4State.editorTeam },
+        tab4State.editorSlot,
+        tab4State.editorFormKey
+      );
+      tab4State.editorDrafts[previousKey] = Object.assign({}, tab4State.editorScores);
+    }
+    tab4State.editorFormKey = form.key;
+    tab4State.editorAspectCodes = tab4FormAspectCodes(
+      ctx, form, Math.min(Math.max(1, Number(slot) || 1), form.juryCount)
+    );
+    if (!tab4State.editorAspectCodes.length) throw new Error('Form ini tidak memiliki tugas Juri pada slot tersebut.');
+    tab4State.editorAspect = form.aspectCodes[0] || '';
+    tab4State.editorSlot = Math.min(Math.max(1, Number(slot) || 1), form.juryCount);
+    const draftKey = tab4EditorDraftKey(team, tab4State.editorSlot, form.key);
     tab4State.editorScores = Object.assign(Object.create(null),
-      tab4Scores(ctx, team, tab4State.editorSlot));
+      tab4State.editorDrafts[draftKey] || tab4Scores(ctx, team, tab4State.editorSlot));
     try {
       tab4State.claim = await acquireTab4Claim(ctx, ctx.jenjang, noTampil, tab4State.editorSlot);
       renderAdminTab4(tab4State.panel, ctx);
       tab4State.claimTimer = global.setInterval(async function () {
         if (!tab4State.claim) return;
         try {
-          const renewed = await acquireTab4Claim(ctx, ctx.jenjang, noTampil, tab4State.editorSlot);
+          const renewed = await acquireTab4Claim(ctx, ctx.jenjang, tab4State.editorTeam, tab4State.editorSlot);
           tab4State.claim.expiresAt = renewed.expiresAt;
           const hint = tab4State.panel.querySelector('.tab4-modal .hint');
-          if (hint) hint.textContent = noTampil + ' · J' + tab4State.editorSlot + ' · claim diperpanjang';
+          if (hint) hint.textContent = tab4State.editorTeam + ' · J' +
+            tab4State.editorSlot + ' · claim diperpanjang';
         } catch (error) {
           const message = tab4State.panel.querySelector('#tab4-editor-message');
           if (message) message.textContent = error.message || 'Claim input berakhir.';
@@ -1355,21 +2390,23 @@
   }
 
   function editorScoresForSave(panel, ctx) {
-    const aspect = tab4Aspects(ctx, ctx.jenjang).find(function (item) {
-      return item.code === tab4State.editorAspect;
+    const aspects = tab4Aspects(ctx, ctx.jenjang).filter(function (item) {
+      return tab4State.editorAspectCodes.indexOf(item.code) !== -1;
     });
     const items = tab4Rubric(ctx, ctx.jenjang).filter(function (item) {
-      return item.aspectCode === tab4State.editorAspect;
+      return tab4State.editorAspectCodes.indexOf(item.aspectCode) !== -1;
     });
-    if (!aspect || !items.length) throw new Error('Aspek belum memiliki butir penilaian.');
-    if (aspect.type === 'MANUAL') {
-      const text = panel.querySelector('.tab4-bulk-scores').value.trim();
+    if (!aspects.length || !items.length) throw new Error('Form belum memiliki butir penilaian.');
+    aspects.filter(function (aspect) { return aspect.type === 'MANUAL'; }).forEach(function (aspect) {
+      const input = panel.querySelector('[data-tab4-bulk-aspect="' + aspect.code + '"]');
+      const text = input ? input.value.trim() : '';
+      const aspectItems = items.filter(function (item) { return item.aspectCode === aspect.code; });
       const values = text ? text.split(/[,\s;]+/).filter(Boolean).map(parseNumber) : [];
-      if (values.length !== items.length || values.some(function (value) { return !Number.isFinite(value); })) {
-        throw new Error('Masukkan tepat ' + items.length + ' angka valid, satu per butir.');
+      if (values.length !== aspectItems.length || values.some(function (value) { return !Number.isFinite(value); })) {
+        throw new Error('Masukkan tepat ' + aspectItems.length + ' angka valid untuk aspek ' + aspect.name + '.');
       }
-      items.forEach(function (item, index) { tab4State.editorScores[item.code] = values[index]; });
-    }
+      aspectItems.forEach(function (item, index) { tab4State.editorScores[item.code] = values[index]; });
+    });
     return items.map(function (item) {
       const score = Number(tab4State.editorScores[item.code]);
       if (!Number.isFinite(score) || score < 0 || score > item.maxScore) {
@@ -1390,7 +2427,9 @@
       jenjang: ctx.jenjang,
       noTampil: tab4State.editorTeam,
       juriSlot: tab4State.editorSlot,
-      aspectCode: tab4State.editorAspect,
+      aspectCode: tab4State.editorAspectCodes[0],
+      aspectCodes: tab4State.editorAspectCodes,
+      source: tab4State.editorSource,
       scores: scores,
       claimToken: tab4State.claim.token,
       alasan: reason ? reason.value.trim() : ''
@@ -1399,6 +2438,18 @@
     if (tab4State.claimTimer !== null) global.clearInterval(tab4State.claimTimer);
     tab4State.claimTimer = null;
     tab4State.claim = null;
+    delete tab4State.editorDrafts[tab4EditorDraftKey(
+      { jenjang: ctx.jenjang, noTampil: tab4State.editorTeam },
+      tab4State.editorSlot,
+      tab4State.editorFormKey
+    )];
+    tab4State.editorAspectCodes.forEach(function (code) {
+      delete tab4State.editorBulkDrafts[tab4EditorDraftKey(
+        { jenjang: ctx.jenjang, noTampil: tab4State.editorTeam },
+        tab4State.editorSlot,
+        tab4State.editorFormKey
+      ) + '|' + code];
+    });
     showTab4Message(result.data && result.data.revised
       ? 'Revisi resmi berhasil dicatat pada Audit_Log.'
       : 'Nilai manual berhasil disimpan dan dicatat pada Audit_Log.');
@@ -1415,12 +2466,14 @@
     let start = String(current[3] || '');
     let stop = String(current[4] || '');
     let status = String(current[7] || 'BELUM').toUpperCase();
-    let manualPeringkat = Number(panel.querySelector('#tab4-penalty-rank').value);
-    let manualUmum = Number(panel.querySelector('#tab4-penalty-general').value);
-    if (!Number.isFinite(manualPeringkat) || manualPeringkat < 0 ||
-        !Number.isFinite(manualUmum) || manualUmum < 0) {
-      throw new Error('Penalti manual tidak boleh negatif.');
-    }
+    let manualPenalties = Array.from(panel.querySelectorAll('[data-penalty-count]')).map(function (input) {
+      return { code: input.getAttribute('data-penalty-count'), quantity: Number(input.value) };
+    }).concat(Array.from(panel.querySelectorAll('[data-penalty-dq]')).map(function (input) {
+      return { code: input.getAttribute('data-penalty-dq'), quantity: input.checked ? 1 : 0 };
+    }));
+    if (manualPenalties.some(function (item) {
+      return !Number.isInteger(item.quantity) || item.quantity < 0;
+    })) throw new Error('Jumlah penalti harus berupa bilangan bulat nol atau lebih.');
     if (action === 'start') {
       start = now;
       stop = '';
@@ -1433,8 +2486,9 @@
       start = '';
       stop = '';
       status = 'BELUM';
-      manualPeringkat = 0;
-      manualUmum = 0;
+      manualPenalties = manualPenalties.map(function (item) {
+        return { code: item.code, quantity: 0 };
+      });
     } else if (action === 'dq') {
       if (!start) start = now;
       if (!stop) stop = now;
@@ -1448,8 +2502,8 @@
       waktuMulai: start,
       waktuSelesai: stop,
       status: status,
-      penaltiPeringkatManual: manualPeringkat,
-      penaltiUmumManual: manualUmum,
+      penaltiManual: manualPenalties,
+      penaltyOnly: action === 'penalty',
       alasan: panel.querySelector('#tab4-timer-reason')
         ? panel.querySelector('#tab4-timer-reason').value.trim()
         : ''
@@ -1562,21 +2616,36 @@
       if (event.target.id === 'tab4-timer-team') {
         tab4State.timerTeam = event.target.value;
         renderAdminTab4(panel, ctx);
-      } else if (event.target.id === 'tab4-editor-aspect') {
-        tab4State.editorAspect = event.target.value;
-        const team = teams.find(function (item) { return item.noTampil === tab4State.editorTeam; });
-        if (team) {
-          tab4State.editorScores = Object.assign(Object.create(null),
-            tab4Scores(ctx, team, tab4State.editorSlot));
-        }
-        renderAdminTab4(panel, ctx);
+      } else if (event.target.id === 'tab4-editor-source') {
+        tab4State.editorSource = event.target.value;
       }
     };
     panel.onclick = function (event) {
       const manual = event.target.closest ? event.target.closest('[data-tab4-manual]') : null;
       if (manual) {
-        openTab4Editor(ctx, manual.getAttribute('data-tab4-manual'), manual.getAttribute('data-tab4-slot'))
+        openTab4Editor(ctx, manual.getAttribute('data-tab4-manual'),
+          manual.getAttribute('data-tab4-slot'), manual.getAttribute('data-tab4-form'))
           .catch(function (error) { showTab4Message(error.message || 'Editor manual gagal dibuka.', 'error'); });
+        return;
+      }
+      const formTab = event.target.closest ? event.target.closest('[data-tab4-editor-form]') : null;
+      if (formTab) {
+        captureTab4BulkDraft(panel, ctx);
+        openTab4Editor(ctx, tab4State.editorTeam, tab4State.editorSlot,
+          formTab.getAttribute('data-tab4-editor-form'))
+          .catch(function (error) { showTab4Message(error.message || 'Form gagal dibuka.', 'error'); });
+        return;
+      }
+      const teamNav = event.target.closest ? event.target.closest('[data-tab4-editor-team]') : null;
+      if (teamNav) {
+        captureTab4BulkDraft(panel, ctx);
+        const editorTeams = tab4Teams(ctx, ctx.jenjang);
+        const index = editorTeams.findIndex(function (item) { return item.noTampil === tab4State.editorTeam; });
+        const nextTeam = editorTeams[index + Number(teamNav.getAttribute('data-tab4-editor-team'))];
+        if (nextTeam) {
+          openTab4Editor(ctx, nextTeam.noTampil, tab4State.editorSlot, tab4State.editorFormKey)
+            .catch(function (error) { showTab4Message(error.message || 'Tim berikutnya gagal dibuka.', 'error'); });
+        }
         return;
       }
       const score = event.target.closest ? event.target.closest('[data-tab4-score]') : null;
@@ -1584,6 +2653,12 @@
         const scoreCode = score.getAttribute('data-tab4-code');
         const scoreValue = score.getAttribute('data-tab4-score');
         tab4State.editorScores[scoreCode] = Number(scoreValue);
+        const draftKey = tab4EditorDraftKey(
+          { jenjang: ctx.jenjang, noTampil: tab4State.editorTeam },
+          tab4State.editorSlot,
+          tab4State.editorFormKey
+        );
+        tab4State.editorDrafts[draftKey] = Object.assign({}, tab4State.editorScores);
         renderAdminTab4(panel, ctx);
         const focusedScore = Array.from(panel.querySelectorAll('[data-tab4-score]')).find(function (button) {
           return button.getAttribute('data-tab4-code') === scoreCode &&
@@ -1650,6 +2725,12 @@
         changeTab4Method(ctx, method.getAttribute('data-tab4-method')).catch(function (error) {
           showTab4Message(error.message || 'Alih metode gagal.', 'error');
         });
+        return;
+      }
+      const selectTeam = event.target.closest ? event.target.closest('[data-tab4-select-team]') : null;
+      if (selectTeam) {
+        tab4State.timerTeam = selectTeam.getAttribute('data-tab4-select-team');
+        renderAdminTab4(panel, ctx);
         return;
       }
       if (event.target.closest && event.target.closest('[data-tab4-omr]')) {

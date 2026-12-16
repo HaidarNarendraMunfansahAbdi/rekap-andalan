@@ -1,9 +1,9 @@
-// Pengelola autentikasi satu pintu (localStorage), verifikasi sesi, dan routing 3 peran SPEC.
+// Pengelola autentikasi satu pintu (localStorage), verifikasi sesi, dan routing peran.
 (function (global) {
   'use strict';
 
   const STORAGE_KEY = 'rekap_andalan_session_v1';
-  const VALID_ROLES = ['SUPERADMIN', 'PENYELENGGARA', 'JURI'];
+  const VALID_ROLES = ['SUPERADMIN', 'PENYELENGGARA', 'JURI', 'STOPWATCH'];
 
   function normalizeRole(peran) {
     const r = String(peran || '').trim().toUpperCase();
@@ -58,14 +58,21 @@
       const session = {
         token: String(data.token),
         peran: peran,
-        kodeEvent: String(data.kodeEvent || 'PUSAT').trim(),
         nama: String(data.nama || '').trim(),
         username: String(data.username || '').trim(),
-        juriSlot: data.juriSlot || null,
-        jenjangTugas: String(data.jenjangTugas || '').trim(),
-        aspekTugas: String(data.aspekTugas || '').trim(),
         savedAt: Date.now()
       };
+      if (peran === 'JURI' || peran === 'STOPWATCH') {
+        session.kodeEvent = String(data.kodeEvent || '').trim();
+        if (peran === 'JURI') {
+          session.juriSlot = data.juriSlot || null;
+          session.jenjangTugas = String(data.jenjangTugas || '').trim();
+          session.aspekTugas = Array.isArray(data.aspekTugas)
+            ? data.aspekTugas.join(',')
+            : String(data.aspekTugas || '').trim();
+          session.tugas = Array.isArray(data.tugas) ? data.tugas.slice() : [];
+        }
+      }
       writeStorage(session);
       return session;
     },
@@ -82,8 +89,8 @@
       const username = String(creds.username || '').trim();
       const pin = String(creds.pin || '').trim();
 
-      if (!kodeEvent || !username || !pin) {
-        return { ok: false, data: null, error: 'Kode Event, Username, dan PIN wajib diisi.' };
+      if (!username || !pin) {
+        return { ok: false, data: null, error: 'Username dan PIN wajib diisi.' };
       }
 
       const api = global.RekapApi;
@@ -134,14 +141,16 @@
       navigateTo('index.html');
     },
 
-    /** Mengarahkan pengguna sesuai peran: Juri ke layar juri, Penyelenggara/Super Admin ke dashboard 5 tab. */
+    /** Mengarahkan pengguna ke layar sesuai perannya. */
     routeByRole: function (session) {
       const s = session || readStorage();
       if (!s) {
         navigateTo('index.html');
         return 'index.html';
       }
-      const target = s.peran === 'JURI' ? 'dashboard.html?mode=juri' : 'dashboard.html';
+      const target = s.peran === 'STOPWATCH'
+        ? 'stopwatch.html'
+        : s.peran === 'JURI' ? 'juri.html' : 'dashboard.html';
       navigateTo(target);
       return target;
     }

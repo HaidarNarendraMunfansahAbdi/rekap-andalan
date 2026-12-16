@@ -50,6 +50,17 @@
     return raw.split(',').map(function (item) { return item.trim(); }).filter(Boolean);
   }
 
+  function parseJsonArray(value) {
+    if (Array.isArray(value)) return value;
+    if (!String(value || '').trim()) return [];
+    try {
+      const parsed = JSON.parse(String(value));
+      return Array.isArray(parsed) ? parsed : [];
+    } catch (error) {
+      return [];
+    }
+  }
+
   function gradeKey(value) {
     return String(value || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').replace(/[^a-z0-9]/gi, '');
   }
@@ -66,7 +77,8 @@
     }).map(function (row) {
       return {
         noTampil: String(row[0]).trim(),
-        namaTim: String(row[2] || row[3] || row[0]).trim(),
+        namaTim: String(row[2] || row[3] || row[0]).trim() +
+          (String(row[7] || '').trim() ? ' (' + String(row[7]).trim() + ')' : ''),
         sekolah: String(row[3] || '').trim()
       };
     }).sort(function (a, b) {
@@ -78,11 +90,19 @@
     return rowsOf(ctx, 'Aspek_Penilaian').filter(function (row) {
       return String(row[0] || '').trim() && String(row[3] || '').trim() === jenjang;
     }).map(function (row) {
+      const groups = parseJsonArray(row[11]).map(function (group) {
+        return {
+          label: String(group.label || group.nama || ''),
+          columns: Number(group.columns || group.jumlah_kolom) || 1,
+          color: String(group.color || group.warna || 'steel')
+        };
+      });
       return {
         code: String(row[0]).trim(),
         name: String(row[1] || row[0]).trim(),
         type: String(row[5] || '').toUpperCase() === 'MANUAL' ? 'MANUAL' : 'TOMBOL',
-        columns: Math.min(9, Math.max(5, Math.round(Number(row[6]) || 5)))
+        columns: Math.min(9, Math.max(5, Math.round(Number(row[6]) || 5))),
+        groups: groups
       };
     }).sort(function (a, b) {
       const aRow = rowsOf(ctx, 'Aspek_Penilaian').find(function (row) { return String(row[0]) === a.code; }) || [];
@@ -101,9 +121,18 @@
         name: String(row[1] || row[0]).trim(),
         category: String(row[2] || '').trim(),
         maxScore: Number(row[5]),
-        order: Number(row[6]) || 0
+        order: Number(row[6]) || 0,
+        choices: parseList(row[8]).map(Number),
+        choiceGroups: parseList(row[9])
       };
     }).sort(function (a, b) { return a.order - b.order; });
+  }
+
+  function scoreOptions(aspect, item) {
+    const values = item && Array.isArray(item.choices) && item.choices.length
+      ? item.choices
+      : Array.from({ length: aspect.columns }, function (_, index) { return index + 1; });
+    return [0].concat(values);
   }
 
   function utf8Bytes(text) {
@@ -157,11 +186,11 @@
     return aspect.type === 'MANUAL' ? 15 : 22;
   }
 
-  function itemCenterMm(index, aspect) {
+  function itemCenterMm(index, aspect, item) {
     return {
       x: aspect.type === 'MANUAL'
         ? MANUAL_COLUMNS_X_MM + (5 * MANUAL_PLACE_STEP_MM) + (9 * MANUAL_DIGIT_STEP_MM / 2)
-        : TOMBOL_COLUMNS_X_MM + ((aspect.columns - 1) * 10 / 2),
+        : TOMBOL_COLUMNS_X_MM + ((scoreOptions(aspect, item).length - 1) * 10 / 2) + 5,
       y: ROW_START_MM + index * (aspect.type === 'MANUAL' ? MANUAL_ROW_MM : TOMBOL_ROW_MM) +
         (aspect.type === 'MANUAL' ? MANUAL_ROW_MM : TOMBOL_ROW_MM) / 2
     };
@@ -190,10 +219,10 @@
                 '</span>';
             }).join('') + '</span>';
         }).join('')
-        : Array.from({ length: aspect.columns }, function (__, score) {
+        : scoreOptions(aspect, item).map(function (score, optionIndex) {
           return '<span class="omr-score-bubble" style="left:' +
-            (TOMBOL_COLUMNS_X_MM + score * 10) + 'mm">' +
-            circleMarkup('omr-bubble', score + 1, 'Nilai ' + (score + 1)) + '</span>';
+            (TOMBOL_COLUMNS_X_MM + optionIndex * 10) + 'mm">' +
+            circleMarkup('omr-bubble', score, 'Nilai ' + score) + '</span>';
         }).join('');
       return '<div class="omr-row ' + (aspect.type === 'MANUAL' ? 'is-manual' : '') +
         '" style="top:' + (ROW_START_MM + index * (aspect.type === 'MANUAL' ? MANUAL_ROW_MM : TOMBOL_ROW_MM)) +
@@ -218,10 +247,7 @@
               return '<b style="left:' + (MANUAL_COLUMNS_X_MM + index * MANUAL_PLACE_STEP_MM) +
                 'mm">D' + (index + 1) + '</b>';
             }).join('')
-          : '<span>Butir penilaian</span>' +
-            Array.from({ length: aspect.columns }, function (_, index) {
-              return '<b style="left:' + (TOMBOL_COLUMNS_X_MM + index * 10) + 'mm">' + (index + 1) + '</b>';
-            }).join('')) +
+          : '<span>Pilihan nilai sesuai tiap butir (termasuk 0)</span>') +
       '</div>' + rows +
       '<p class="omr-instruction">Isi satu bubble untuk setiap butir. Jangan melipat atau menutupi empat kotak hitam di sudut.</p>' +
       '</section>';
@@ -341,12 +367,20 @@
           const entry = group.scores[item.code];
           const raw = entry && entry.score !== null && entry.score !== undefined ? entry.score : '';
           const low = !entry || entry.confidence !== 'high';
-          const max = item.maxScore;
+          const options = aspect && aspect.type === 'TOMBOL' ? scoreOptions(aspect, item) : [];
           return '<tr><td>' + esc(item.name) + '<small class="omr-code">' + esc(item.code) + '</small></td>' +
-            '<td>' + (entry ? esc(entry.readText) : 'Belum dipindai') + '</td><td><input class="input omr-correction" ' +
-            'type="number" min="0" max="' + esc(max) + '" step="1" value="' + esc(raw) + '" ' +
-            'data-omr-correct="' + esc(group.key) + '" data-item-code="' + esc(item.code) + '" ' +
-            'aria-label="Koreksi ' + esc(item.name) + '"></td><td><span class="badge ' +
+            '<td>' + (entry ? esc(entry.readText) : 'Belum dipindai') + '</td><td>' +
+            (options.length
+              ? '<select class="input omr-correction" data-omr-correct="' + esc(group.key) +
+                '" data-item-code="' + esc(item.code) + '" aria-label="Koreksi ' + esc(item.name) + '">' +
+                '<option value="">Pilih nilai</option>' + options.map(function (value) {
+                  return '<option value="' + esc(value) + '"' +
+                    (String(raw) === String(value) ? ' selected' : '') + '>' + esc(value) + '</option>';
+                }).join('') + '</select>'
+              : '<input class="input omr-correction" type="number" min="0" max="' + esc(item.maxScore) +
+                '" step="1" value="' + esc(raw) + '" data-omr-correct="' + esc(group.key) +
+                '" data-item-code="' + esc(item.code) + '" aria-label="Koreksi ' + esc(item.name) + '">') +
+            '</td><td><span class="badge ' +
             (low ? 'badge-amber' : 'badge-emerald') + '">' + (low ? 'Perlu cek OMR' : 'Terbaca') +
             '</span></td></tr>';
         }).join('') + '</tbody></table></div></section>';
@@ -392,8 +426,13 @@
   }
 
   function scoreLimit(aspect, item) {
-    return aspect.type === 'MANUAL' ? Math.min(999999, Math.floor(item.maxScore)) :
-      Math.min(aspect.columns, Math.floor(item.maxScore));
+    return aspect.type === 'MANUAL' ? Math.min(999999, Math.floor(item.maxScore)) : item.maxScore;
+  }
+
+  function isValidScore(aspect, item, value) {
+    const score = Number(value);
+    if (!Number.isFinite(score) || score < 0 || score > scoreLimit(aspect, item)) return false;
+    return aspect.type === 'MANUAL' || scoreOptions(aspect, item).indexOf(score) !== -1;
   }
 
   function updateSaveButton(root) {
@@ -406,8 +445,7 @@
       return aspect && items.length && items.every(function (item) {
         const result = group.scores[item.code];
         return result && result.score !== null && result.score !== '' &&
-          Number.isFinite(Number(result.score)) &&
-          Number(result.score) >= 0 && Number(result.score) <= scoreLimit(aspect, item);
+          isValidScore(aspect, item, result.score);
       });
     });
     const button = root.querySelector('[data-omr-save]');
@@ -844,7 +882,7 @@
     if (!pageItems.length) throw new Error('Nomor halaman di luar jumlah butir.');
     const scores = Object.create(null);
     pageItems.forEach(function (item, index) {
-      const center = itemCenterMm(index, aspect);
+      const center = itemCenterMm(index, aspect, item);
       if (aspect.type === 'MANUAL') {
         const digits = [];
         let confidence = 'high';
@@ -874,12 +912,13 @@
         };
         return;
       }
-      const ratios = Array.from({ length: aspect.columns }, function (_, scoreIndex) {
+      const options = scoreOptions(aspect, item);
+      const ratios = options.map(function (_, scoreIndex) {
         return bubbleSample(canvas, TOMBOL_COLUMNS_X_MM + scoreIndex * 10 + 5,
           center.y, metadata.paper, 1.35, 155);
       });
       const marked = ratios.map(function (ratio, scoreIndex) {
-        return { ratio: ratio, score: scoreIndex + 1 };
+        return { ratio: ratio, score: options[scoreIndex] };
       }).filter(function (entry) { return entry.ratio >= 0.22; })
         .sort(function (a, b) { return b.ratio - a.ratio; });
       if (!marked.length) {
@@ -1174,7 +1213,7 @@
         mmY(BARCODE_Y_MM - 3.5), mmX(BARCODE_MODULE_MM), mmY(7));
     });
     items.forEach(function (item, index) {
-      const center = itemCenterMm(index, aspect);
+      const center = itemCenterMm(index, aspect, item);
       if (aspect.type === 'MANUAL') {
         const value = Number(item.testScore || 0);
         const digits = String(Math.floor(value)).padStart(6, '0').slice(-6).split('').map(Number);
@@ -1185,7 +1224,9 @@
           context.fill();
         });
       } else {
-        const scoreIndex = Math.max(0, Math.min(aspect.columns - 1, Number(item.testScore || 1) - 1));
+        const options = scoreOptions(aspect, item);
+        const foundIndex = options.indexOf(Number(item.testScore || 1));
+        const scoreIndex = Math.max(0, foundIndex);
         const x = TOMBOL_COLUMNS_X_MM + scoreIndex * 10 + 5;
         context.beginPath();
         context.arc(mmX(x), mmY(center.y), mmX(2.35), 0, Math.PI * 2);

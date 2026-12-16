@@ -1,329 +1,206 @@
-// Pengendali Halaman 1 Landing Publik (index.html): daftar event publik, linimasa adaptif, tabel peserta/klasemen, polling hemat, dan modal login satu pintu.
+// Pengendali cover publik: daftar event, navigasi section, kontak paket, dan modal login.
 (function (global) {
   'use strict';
 
-  const POLL_INTERVAL_MS = 30000;
   const CACHE_KEY = 'landing:public:v1';
+  const ICON_CALENDAR = '<svg viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="17" rx="2"/><path d="M16 2v4M8 2v4M3 10h18"/></svg>';
+  const ICON_BUILDING = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21h18M5 21V5l7-3v19M19 21V9l-7-4M8 8v.01M8 12v.01M8 16v.01M16 13v.01M16 17v.01"/></svg>';
+  const ICON_PIN = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0z"/><circle cx="12" cy="10" r="2.5"/></svg>';
 
-  const state = {
-    events: [],
-    selectedKode: '',
-    detail: null,
-    jenjang: 'SEMUA',
-    pollTimer: null,
-    isFetching: false
-  };
+  let events = [];
+  let pollTimer = null;
+  let fetching = false;
+  let refreshPending = false;
+  let sectionObserver = null;
 
   function $(id) {
     return document.getElementById(id);
   }
 
-  function esc(val) {
-    return String(val == null ? '' : val).replace(/[&<>"']/g, function (ch) {
+  function esc(value) {
+    return String(value == null ? '' : value).replace(/[&<>"']/g, function (ch) {
       return { '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[ch];
     });
   }
 
-  function showBanner(msg, type) {
-    const el = $('landing-banner');
-    if (!el) return;
-    el.hidden = false;
-    el.className = 'banner ' + (type || '');
-    el.textContent = msg;
+  function safeImageUrl(value) {
+    const url = String(value || '').trim();
+    return /^https?:\/\/[^\s"'<>]+$/i.test(url) ? url : '';
   }
 
-  function hideBanner() {
-    const el = $('landing-banner');
-    if (el) el.hidden = true;
-  }
-
-  function statusBadgeClass(status) {
-    const s = String(status || '').trim().toUpperCase();
-    if (s === 'AKTIF' || s === 'BERLANGSUNG' || s === 'SELESAI' || s === 'PENILAIAN SELESAI' || s === 'HASIL DISAHKAN') return 'badge-emerald';
-    if (s === 'FREEZE' || s === 'DIARSIPKAN') return 'badge-coral';
-    return 'badge-amber';
-  }
-
-  function formatTanggalIndo(isoDate) {
-    const raw = String(isoDate || '').trim();
-    if (!raw) return '-';
+  function formatDate(value) {
+    const raw = String(value || '').trim();
     const parts = raw.split('-');
-    if (parts.length !== 3) return raw;
-    const bulan = [
-      'Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
-      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'
-    ];
-    const mIdx = Number(parts[1]) - 1;
-    if (!bulan[mIdx]) return raw;
-    return Number(parts[2]) + ' ' + bulan[mIdx] + ' ' + parts[0];
+    if (parts.length !== 3) return raw || 'Tanggal belum ditentukan';
+    const months = ['Januari', 'Februari', 'Maret', 'April', 'Mei', 'Juni',
+      'Juli', 'Agustus', 'September', 'Oktober', 'November', 'Desember'];
+    const month = months[Number(parts[1]) - 1];
+    return month ? Number(parts[2]) + ' ' + month + ' ' + parts[0] : raw;
   }
 
-  function todayIsoLocal() {
-    const d = new Date();
-    const y = d.getFullYear();
-    const m = String(d.getMonth() + 1).padStart(2, '0');
-    const day = String(d.getDate()).padStart(2, '0');
-    return y + '-' + m + '-' + day;
+  function dateRange(event) {
+    const start = event && (event.tanggalMulai || event.tanggal) || '';
+    const end = event && event.tanggalSelesai || '';
+    if (!start) return 'Tanggal belum ditentukan';
+    if (!end || end === start) return formatDate(start);
+    return formatDate(start) + ' – ' + formatDate(end);
   }
 
-  function computeTimeline(detail, pesertaList) {
-    const total = pesertaList.length;
-    const tampil = pesertaList.filter(function (p) { return Boolean(p.sudahTampil); }).length;
-    const eventDate = String((detail && detail.tanggal) || '').trim();
-    const today = todayIsoLocal();
-    const statusUp = String((detail && detail.status) || '').trim().toUpperCase();
-
-    if (tampil > 0 || statusUp === 'BERLANGSUNG' || statusUp === 'SELESAI') {
-      const pct = total > 0 ? Math.min(100, Math.round((tampil / total) * 100)) : 0;
-      return {
-        mode: 'progress',
-        label: 'Sudah Tampil: ' + tampil + ' dari ' + total + ' Pasukan',
-        sub: pct + '% selesai',
-        pct: pct
-      };
-    }
-
-    if (/^\d{4}-\d{2}-\d{2}$/.test(eventDate)) {
-      if (today < eventDate) {
-        const diffDays = Math.ceil((new Date(eventDate + 'T00:00:00') - new Date(today + 'T00:00:00')) / 86400000);
-        return {
-          mode: 'countdown',
-          label: diffDays + ' Hari Lagi',
-          sub: total + ' Pasukan Terdaftar',
-          pct: 0
-        };
-      }
-      if (today === eventDate) {
-        return {
-          mode: 'today',
-          label: 'Hari-H • Segera Dimulai',
-          sub: total + ' Pasukan Terdaftar',
-          pct: 0
-        };
-      }
-    }
-
-    return {
-      mode: 'idle',
-      label: detail && detail.namaEvent ? 'Persiapan Event' : 'Menunggu Event Aktif',
-      sub: total + ' Pasukan Terdaftar',
-      pct: 0
-    };
+  function statusLabel(status) {
+    const value = String(status || '').trim().toUpperCase();
+    if (value === 'AKTIF' || value === 'BERLANGSUNG') return 'Aktif';
+    if (value === 'SELESAI' || value === 'PENILAIAN SELESAI') return 'Penilaian Selesai';
+    if (value === 'HASIL DISAHKAN') return 'Hasil Disahkan';
+    if (value === 'DIARSIPKAN') return 'Diarsipkan';
+    return 'Persiapan';
   }
 
-  function renderEventSelector() {
-    const sel = $('event-selector');
-    if (!sel) return;
-    if (state.events.length <= 1) {
-      sel.hidden = true;
-      sel.innerHTML = '';
+  function statusClass(status) {
+    const label = statusLabel(status).toUpperCase();
+    if (label === 'AKTIF') return 'badge-status--aktif';
+    if (label === 'PENILAIAN SELESAI') return 'badge-status--penilaian-selesai';
+    if (label === 'HASIL DISAHKAN') return 'badge-status--hasil-disahkan';
+    if (label === 'DIARSIPKAN') return 'badge-status--diarsipkan';
+    return 'badge-status--persiapan';
+  }
+
+  function initials(value) {
+    return String(value || 'RA').trim().split(/\s+/).slice(0, 2)
+      .map(function (part) { return part.charAt(0).toUpperCase(); }).join('') || 'RA';
+  }
+
+  function locationLabel(event) {
+    const region = [event && event.kabupatenKota, event && event.provinsi].filter(Boolean).join(', ');
+    return [event && event.tingkatanEvent, region].filter(Boolean).join(' · ') || 'Lokasi belum ditentukan';
+  }
+
+  function renderEvents() {
+    const track = $('event-carousel');
+    const previous = $('event-carousel-prev');
+    const next = $('event-carousel-next');
+    if (!track || !previous || !next) return;
+    previous.hidden = events.length <= 1;
+    next.hidden = events.length <= 1;
+
+    if (!events.length) {
+      track.innerHTML = '<div class="event-empty-state"><span class="feature-icon" aria-hidden="true">RA</span>' +
+        '<h3>Belum ada event</h3><p>Event yang tersedia untuk publik akan tampil di sini.</p></div>';
       return;
     }
-    sel.hidden = false;
-    sel.innerHTML = state.events.map(function (ev) {
-      const selected = ev.kodeEvent === state.selectedKode ? ' selected' : '';
-      return '<option value="' + esc(ev.kodeEvent) + '"' + selected + '>' + esc(ev.namaEvent || ev.kodeEvent) + '</option>';
+
+    track.innerHTML = events.map(function (event) {
+      const code = String(event.kodeEvent || '').trim();
+      const name = String(event.namaEvent || code || 'Event');
+      const image = safeImageUrl(event.pamfletUrl);
+      const poster = image
+        ? '<img src="' + esc(image) + '" alt="Pamflet ' + esc(name) + '" loading="lazy">'
+        : '<span class="poster-placeholder" aria-hidden="true">' + esc(initials(name)) + '</span>';
+      const href = 'event.html?event=' + encodeURIComponent(code);
+      return '<a class="poster-card" href="' + esc(href) + '">' +
+        '<span class="poster-media">' + poster +
+          '<span class="badge-status ' + statusClass(event.status) + '">' + esc(statusLabel(event.status)) + '</span>' +
+        '</span><span class="poster-content">' +
+          '<span class="poster-title">' + esc(name) + '</span>' +
+          '<span class="poster-meta">' + ICON_CALENDAR + '<span>' + esc(dateRange(event)) + '</span></span>' +
+          '<span class="poster-meta">' + ICON_BUILDING + '<span>' + esc(event.penanggungjawab || event.instansi || 'Penyelenggara belum ditentukan') + '</span></span>' +
+          '<span class="poster-meta">' + ICON_PIN + '<span>' + esc(locationLabel(event)) + '</span></span>' +
+        '</span></a>';
     }).join('');
   }
 
-  function renderHero() {
-    const d = state.detail;
-    if (!d) {
-      $('hero-event-name').textContent = 'Belum Ada Event Terdaftar';
-      $('hero-status').className = 'badge badge-amber';
-      $('hero-status').textContent = 'Kosong';
-      $('hero-instansi').textContent = '-';
-      $('hero-pj').textContent = '-';
-      $('hero-venue').textContent = '-';
-      $('hero-tanggal').textContent = '-';
-      $('hero-org-logo').hidden = true;
-      $('topbar-org-logo').hidden = true;
-      $('hero-org-fallback').hidden = false;
-      $('hero-org-fallback').textContent = 'RA';
-      $('hero-pamflet').hidden = true;
-      $('hero-pamflet-empty').hidden = false;
-      return;
-    }
-
-    $('hero-event-name').textContent = d.namaEvent || d.kodeEvent;
-    $('hero-status').className = 'badge ' + statusBadgeClass(d.status);
-    $('hero-status').textContent = d.status || 'Draft';
-    $('hero-instansi').textContent = d.instansi || '-';
-    $('hero-pj').textContent = d.penanggungjawab || '-';
-    $('hero-venue').textContent = d.venue || 'Belum ditentukan';
-    $('hero-tanggal').textContent = formatTanggalIndo(d.tanggal);
-
-    const orgLogo = $('hero-org-logo');
-    const orgFallback = $('hero-org-fallback');
-    const topLogo = $('topbar-org-logo');
-    if (d.logoUrl) {
-      orgLogo.src = d.logoUrl;
-      orgLogo.hidden = false;
-      orgFallback.hidden = true;
-      topLogo.src = d.logoUrl;
-      topLogo.hidden = false;
+  function showMessage(message) {
+    if (global.Swal && typeof global.Swal.fire === 'function') {
+      global.Swal.fire({ icon: 'info', text: message, confirmButtonText: 'Tutup' });
     } else {
-      orgLogo.hidden = true;
-      topLogo.hidden = true;
-      orgFallback.hidden = false;
-      const initials = String(d.instansi || d.namaEvent || 'RA')
-        .split(/\s+/)
-        .slice(0, 2)
-        .map(function (w) { return w.charAt(0).toUpperCase(); })
-        .join('') || 'RA';
-      orgFallback.textContent = initials;
-    }
-
-    const pamfletImg = $('hero-pamflet');
-    const pamfletEmpty = $('hero-pamflet-empty');
-    if (d.pamfletUrl) {
-      pamfletImg.src = d.pamfletUrl;
-      pamfletImg.hidden = false;
-      pamfletEmpty.hidden = true;
-    } else {
-      pamfletImg.hidden = true;
-      pamfletEmpty.hidden = false;
+      global.alert(message);
     }
   }
 
-  function filterByJenjang(items) {
-    if (state.jenjang === 'SEMUA') return items;
-    return items.filter(function (item) {
-      return String(item.jenjang || '').trim() === state.jenjang;
+  function bindPackageButtons() {
+    document.querySelectorAll('.package-contact').forEach(function (button) {
+      button.addEventListener('click', function () {
+        const configured = String((global.RekapConfig && global.RekapConfig.KONTAK_ADMIN_WA) || '').trim();
+        const number = configured.replace(/[^\d]/g, '');
+        if (!number) {
+          showMessage('Kontak admin belum diatur');
+          return;
+        }
+        global.open('https://wa.me/' + encodeURIComponent(number), '_blank', 'noopener');
+      });
     });
   }
 
-  function renderTimelineAndTables() {
-    const d = state.detail || {};
-    const allPeserta = Array.isArray(d.peserta) ? d.peserta : [];
-    const filteredPeserta = filterByJenjang(allPeserta);
+  function setActiveSection(id) {
+    document.querySelectorAll('#cover-nav .pill-nav-item').forEach(function (link) {
+      const active = link.getAttribute('href') === '#' + id;
+      link.classList.toggle('active', active);
+      if (active) link.setAttribute('aria-current', 'page');
+      else link.removeAttribute('aria-current');
+    });
+  }
 
-    const tl = computeTimeline(d, filteredPeserta);
-    $('timeline-label').textContent = tl.label;
-    $('timeline-sub').textContent = tl.sub;
-    const pWrap = $('timeline-progress-wrap');
-    const pBar = $('timeline-progress-bar');
-    if (tl.mode === 'progress') {
-      pWrap.hidden = false;
-      pBar.style.width = tl.pct + '%';
-    } else {
-      pWrap.hidden = true;
-      pBar.style.width = '0%';
-    }
+  function bindNavigation() {
+    const nav = $('cover-nav');
+    if (!nav) return;
+    nav.addEventListener('click', function (event) {
+      const link = event.target.closest ? event.target.closest('a[href^="#"]') : null;
+      if (!link) return;
+      const target = document.querySelector(link.getAttribute('href'));
+      if (!target) return;
+      event.preventDefault();
+      const reducedMotion = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      target.scrollIntoView({ behavior: reducedMotion ? 'auto' : 'smooth', block: 'start' });
+      setActiveSection(target.id);
+      global.history.replaceState(null, '', '#' + target.id);
+    });
 
-    // Tabel Peserta
-    $('peserta-count').textContent = filteredPeserta.length + ' Pasukan';
-    const pBody = $('peserta-tbody');
-    if (!filteredPeserta.length) {
-      pBody.innerHTML = '<tr><td colspan="5" class="empty">Belum ada peserta pada divisi jenjang ini.</td></tr>';
-    } else {
-      pBody.innerHTML = filteredPeserta.map(function (p) {
-        const stCls = p.sudahTampil ? 'badge-emerald' : 'badge-amber';
-        return '<tr>' +
-          '<td class="sticky-left"><b>' + esc(p.noTampil) + '</b></td>' +
-          '<td><span class="badge badge-steel">' + esc(p.jenjang || '-') + '</span></td>' +
-          '<td>' + esc(p.namaTim || '-') + '</td>' +
-          '<td>' + esc(p.asalSekolah || '-') + '</td>' +
-          '<td><span class="badge ' + stCls + '">' + esc(p.status || 'Terdaftar') + '</span></td>' +
-          '</tr>';
-      }).join('');
-    }
-
-    // Klasemen Sementara & Saklar Freeze
-    const jenLabel = state.jenjang === 'SEMUA' ? 'Semua Jenjang' : state.jenjang;
-    $('klasemen-meta').textContent = jenLabel;
-    const isFrozen = Boolean(d.freeze) || String(d.status || '').trim().toUpperCase() === 'FREEZE';
-    $('klasemen-freeze-msg').hidden = !isFrozen;
-    $('klasemen-wrap').hidden = isFrozen;
-
-    if (!isFrozen) {
-      const kList = filterByJenjang(Array.isArray(d.klasemen) ? d.klasemen : []);
-      const kBody = $('klasemen-tbody');
-      if (!kList.length) {
-        kBody.innerHTML = '<tr><td colspan="5" class="empty">Belum ada nilai klasemen yang dipublikasikan.</td></tr>';
-      } else {
-        kBody.innerHTML = kList.map(function (row) {
-          return '<tr>' +
-            '<td class="sticky-left"><b>#' + esc(row.peringkat) + '</b></td>' +
-            '<td>' + esc(row.noTampil || '-') + '</td>' +
-            '<td><span class="badge badge-steel">' + esc(row.jenjang || '-') + '</span></td>' +
-            '<td>' + esc(row.namaTim || '-') + '</td>' +
-            '<td><b>' + esc(row.totalNilai) + '</b></td>' +
-            '</tr>';
-        }).join('');
-      }
+    if ('IntersectionObserver' in global) {
+      sectionObserver = new IntersectionObserver(function (entries) {
+        const visible = entries.filter(function (entry) { return entry.isIntersecting; })
+          .sort(function (a, b) { return b.intersectionRatio - a.intersectionRatio; })[0];
+        if (visible) setActiveSection(visible.target.id);
+      }, { rootMargin: '-24% 0px -58% 0px', threshold: [0, 0.1, 0.4, 0.7] });
+      ['hero', 'event', 'ticketing', 'voting', 'paket'].forEach(function (id) {
+        const section = $(id);
+        if (section) sectionObserver.observe(section);
+      });
     }
   }
 
-  function renderAll() {
-    renderEventSelector();
-    renderHero();
-    renderTimelineAndTables();
-  }
-
-  function applyPayload(data) {
-    const payload = data || {};
-    state.events = Array.isArray(payload.events) ? payload.events : [];
-    state.detail = payload.selected || null;
-    if (state.detail && state.detail.kodeEvent) {
-      state.selectedKode = state.detail.kodeEvent;
-    } else if (!state.selectedKode && state.events.length) {
-      state.selectedKode = state.events[0].kodeEvent;
+  async function fetchEvents() {
+    if (fetching) {
+      refreshPending = true;
+      return;
     }
-    renderAll();
-  }
+    if (global.navigator && global.navigator.onLine === false) return;
+    if (!global.RekapApi || typeof global.RekapApi.get !== 'function') return;
 
-  async function fetchPublicData(kodeOverride) {
-    if (state.isFetching) return;
-    if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
-    if (!global.RekapApi) return;
-
-    state.isFetching = true;
+    fetching = true;
     try {
-      const targetKode = kodeOverride !== undefined ? kodeOverride : state.selectedKode;
-      const params = targetKode ? { kodeEvent: targetKode } : {};
-      const res = await global.RekapApi.get('listEvents', params);
-
-      if (res && res.ok && res.data) {
-        hideBanner();
-        applyPayload(res.data);
+      const result = await global.RekapApi.get('listEvents');
+      if (result && result.ok && result.data) {
+        events = Array.isArray(result.data.events) ? result.data.events : [];
+        renderEvents();
         if (global.RekapDB && typeof global.RekapDB.cacheSet === 'function') {
-          global.RekapDB.cacheSet(CACHE_KEY, res.data).catch(function () {});
+          global.RekapDB.cacheSet(CACHE_KEY, { events: events }).catch(function () {});
         }
-      } else if (!state.detail && res && res.error) {
-        showBanner(res.error, 'warning');
       }
     } finally {
-      state.isFetching = false;
+      fetching = false;
+      if (refreshPending) {
+        refreshPending = false;
+        fetchEvents();
+      }
     }
-  }
-
-  function stopPolling() {
-    if (state.pollTimer !== null) {
-      clearInterval(state.pollTimer);
-      state.pollTimer = null;
-    }
-  }
-
-  function startPolling() {
-    stopPolling();
-    if (typeof document !== 'undefined' && document.hidden) return;
-    state.pollTimer = setInterval(function () {
-      if (typeof document !== 'undefined' && document.hidden) return;
-      fetchPublicData();
-    }, POLL_INTERVAL_MS);
   }
 
   function openLoginModal() {
     const overlay = $('panel-login');
-    const errBox = $('login-error');
-    const kodeInput = $('login-kode');
-    if (errBox) errBox.hidden = true;
-    if (kodeInput && !kodeInput.value && state.selectedKode) {
-      kodeInput.value = state.selectedKode;
-    }
+    const errorBox = $('login-error');
+    const eventCode = $('login-kode');
+    if (errorBox) errorBox.hidden = true;
     overlay.classList.add('open');
-    const focusTarget = (kodeInput && kodeInput.value) ? $('login-username') : kodeInput;
+    const focusTarget = eventCode && eventCode.value ? $('login-username') : eventCode;
     if (focusTarget) focusTarget.focus();
   }
 
@@ -331,107 +208,102 @@
     $('panel-login').classList.remove('open');
   }
 
-  async function handleLoginSubmit(ev) {
-    ev.preventDefault();
-    const errBox = $('login-error');
-    const btn = $('btn-login-submit');
-    errBox.hidden = true;
+  async function handleLoginSubmit(event) {
+    event.preventDefault();
+    const errorBox = $('login-error');
+    const button = $('btn-login-submit');
+    errorBox.hidden = true;
 
     const kodeEvent = $('login-kode').value.trim();
     const username = $('login-username').value.trim();
     const pin = $('login-pin').value.trim();
-
-    if (!kodeEvent || !username || !pin) {
-      errBox.textContent = 'Kode Event, Username, dan PIN wajib diisi.';
-      errBox.hidden = false;
+    if (!username || !pin) {
+      errorBox.textContent = 'Username dan PIN wajib diisi. Kode Event hanya diperlukan untuk Juri.';
+      errorBox.hidden = false;
       return;
     }
 
-    btn.disabled = true;
-    btn.textContent = 'Memeriksa…';
+    button.disabled = true;
+    button.textContent = 'Memeriksa…';
     try {
-      const res = await global.RekapAuth.login({
+      const result = await global.RekapAuth.login({
         kodeEvent: kodeEvent,
         username: username,
         pin: pin
       });
-      if (!res.ok) {
-        errBox.textContent = res.error || 'Login ditolak.';
-        errBox.hidden = false;
+      if (!result.ok) {
+        errorBox.textContent = result.error || 'Login ditolak.';
+        errorBox.hidden = false;
         return;
       }
       closeLoginModal();
-      global.RekapAuth.routeByRole(res.data);
+      global.RekapAuth.routeByRole(result.data);
     } finally {
-      btn.disabled = false;
-      btn.textContent = 'Masuk';
+      button.disabled = false;
+      button.textContent = 'Masuk';
     }
   }
 
-  function bindEvents() {
-    $('btn-login-desktop').addEventListener('click', openLoginModal);
-    $('btn-login-floating').addEventListener('click', openLoginModal);
+  function bindLogin() {
+    ['btn-login-desktop', 'btn-login-floating', 'btn-login-hero'].forEach(function (id) {
+      const button = $(id);
+      if (button) button.addEventListener('click', openLoginModal);
+    });
     $('btn-login-close').addEventListener('click', closeLoginModal);
-
-    $('panel-login').addEventListener('click', function (ev) {
-      if (ev.target === $('panel-login')) closeLoginModal();
+    $('panel-login').addEventListener('click', function (event) {
+      if (event.target === $('panel-login')) closeLoginModal();
     });
-
     $('form-login').addEventListener('submit', handleLoginSubmit);
+  }
 
-    $('event-selector').addEventListener('change', function (ev) {
-      state.selectedKode = ev.target.value;
-      fetchPublicData(state.selectedKode);
+  function bindCarousel() {
+    $('event-carousel-prev').addEventListener('click', function () {
+      const track = $('event-carousel');
+      const reduce = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      track.scrollBy({ left: -Math.max(240, track.clientWidth * 0.8), behavior: reduce ? 'auto' : 'smooth' });
     });
-
-    $('jenjang-filter').addEventListener('click', function (ev) {
-      const btn = ev.target.closest ? ev.target.closest('[data-jenjang]') : null;
-      if (!btn) return;
-      state.jenjang = btn.getAttribute('data-jenjang') || 'SEMUA';
-      document.querySelectorAll('#jenjang-filter .tab').forEach(function (t) {
-        t.classList.toggle('active', t === btn);
-      });
-      renderTimelineAndTables();
+    $('event-carousel-next').addEventListener('click', function () {
+      const track = $('event-carousel');
+      const reduce = global.matchMedia && global.matchMedia('(prefers-reduced-motion: reduce)').matches;
+      track.scrollBy({ left: Math.max(240, track.clientWidth * 0.8), behavior: reduce ? 'auto' : 'smooth' });
     });
-
-    if (typeof document !== 'undefined') {
-      document.addEventListener('visibilitychange', function () {
-        if (document.hidden) {
-          stopPolling();
-        } else {
-          fetchPublicData();
-          startPolling();
-        }
-      });
-    }
-
-    if (typeof global.addEventListener === 'function') {
-      global.addEventListener('online', function () {
-        hideBanner();
-        fetchPublicData();
-      });
-    }
   }
 
   async function init() {
+    const queryEvent = String(new URLSearchParams(global.location.search).get('event') || '').trim();
+    if (queryEvent) {
+      global.location.replace('event.html?event=' + encodeURIComponent(queryEvent));
+      return;
+    }
     if (global.RekapConfig && typeof global.RekapConfig.applyBrandImages === 'function') {
       global.RekapConfig.applyBrandImages();
     }
-
-    const params = new URLSearchParams(global.location ? global.location.search : '');
-    if (params.get('event')) state.selectedKode = params.get('event').trim();
-
-    bindEvents();
+    bindNavigation();
+    bindLogin();
+    bindCarousel();
+    bindPackageButtons();
 
     if (global.RekapDB && typeof global.RekapDB.cacheGet === 'function') {
       try {
         const cached = await global.RekapDB.cacheGet(CACHE_KEY);
-        if (cached && cached.events) applyPayload(cached);
-      } catch (e) { }
+        if (cached && Array.isArray(cached.events)) {
+          events = cached.events;
+          renderEvents();
+        }
+      } catch (error) {
+        // Cache tidak tersedia; halaman tetap dapat menampilkan event saat jaringan pulih.
+      }
     }
 
-    await fetchPublicData();
-    startPolling();
+    await fetchEvents();
+    pollTimer = global.setInterval(function () {
+      if (document.hidden || !global.navigator.onLine) return;
+      fetchEvents();
+    }, 30000);
+    document.addEventListener('visibilitychange', function () {
+      if (!document.hidden) fetchEvents();
+    });
+    global.addEventListener('online', fetchEvents);
   }
 
   if (document.readyState === 'loading') {

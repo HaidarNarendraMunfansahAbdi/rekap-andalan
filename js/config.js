@@ -2,23 +2,15 @@
 (function (global) {
   'use strict';
 
-  const BRAND_LOGO_SVG =
-    'data:image/svg+xml;utf8,' +
-    encodeURIComponent(
-      '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" role="img" aria-label="Rekap Andalan">' +
-        '<rect width="64" height="64" rx="14" fill="#0D1B2A"/>' +
-        '<rect x="8" y="8" width="48" height="48" rx="10" fill="#1B263B" stroke="#3D5A80" stroke-width="2"/>' +
-        '<path d="M18 44V20h14c6 0 10 3.4 10 8.5 0 3.7-2.2 6.6-5.7 7.8L43 44h-7.2l-5.8-7H25v7h-7zm7-13h6.4c2.4 0 3.9-1 3.9-2.8s-1.5-2.8-3.9-2.8H25V31z" fill="#FFFFFF"/>' +
-        '<circle cx="46" cy="18" r="4" fill="#C8D9E6"/>' +
-      '</svg>'
-    );
+  const BRAND_LOGO_PATH = 'img/Salinan%20LOGO%20REKAPANDALAN.png';
 
   const ROLE_LABELS = {
     SUPERADMIN: 'Super Admin',
     SUPER_ADMIN: 'Super Admin',
     'SUPER ADMIN': 'Super Admin',
     PENYELENGGARA: 'Penyelenggara',
-    JURI: 'Juri'
+    JURI: 'Juri',
+    STOPWATCH: 'Juri Stopwatch'
   };
 
   /** Membersihkan segmen nama tab agar bebas spasi berlebih di awal/akhir. */
@@ -45,6 +37,7 @@
     APP_NAME: 'Rekap Andalan',
     APP_VERSION: '2.0',
     WEB_APP_URL: 'https://script.google.com/macros/s/AKfycbwWTn9w5fU-V8_DE2iR57v17wcHEALoNzG_H_a0cArg698IF4W8TYYzuHojNe5i3vLs/exec',
+    KONTAK_ADMIN_WA: '',
     REQUEST_TIMEOUT_MS: 20000,
     JENJANG_LIST: ['SD/MI', 'SMP/MTs', 'SMA/SMK/MA', 'Purna/Umum'],
 
@@ -76,7 +69,7 @@
       const nodes = scope.querySelectorAll('img[data-brand-logo]');
       for (let i = 0; i < nodes.length; i++) {
         const img = nodes[i];
-        if (!img.getAttribute('src')) img.setAttribute('src', BRAND_LOGO_SVG);
+        if (!img.getAttribute('src')) img.setAttribute('src', BRAND_LOGO_PATH);
         if (!img.getAttribute('alt')) img.setAttribute('alt', 'Logo Rekap Andalan');
       }
     }

@@ -1,0 +1,210 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Layar Juri — Rekap Andalan</title>
+<meta name="description" content="Layar tugas penilaian Juri Rekap Andalan.">
+<meta name="theme-color" content="#0D1B2A">
+<link rel="manifest" href="manifest.json">
+<link rel="icon" type="image/png" href="img/Salinan%20LOGO%20REKAPANDALAN.png">
+<link rel="stylesheet" href="css/style.css">
+<script defer src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+</head>
+<body class="juri-page">
+<header class="juri-topbar">
+  <div class="juri-topbar-main">
+    <a class="juri-brand" href="index.html" aria-label="Kembali ke Rekap Andalan">
+      <img data-brand-logo class="brand-logo-img" alt="Logo Rekap Andalan">
+    </a>
+    <div class="juri-topbar-title">
+      <strong id="juri-event-name">Memuat event…</strong>
+      <span id="juri-user-name">Memuat sesi Juri…</span>
+    </div>
+    <div class="juri-topbar-actions">
+      <div id="juri-sync-indicator" aria-live="polite"></div>
+      <button type="button" class="btn btn-outline juri-menu-toggle" id="juri-menu-toggle"
+        aria-expanded="false" aria-controls="juri-menu">Menu</button>
+      <div class="juri-menu" id="juri-menu" hidden>
+        <button type="button" id="juri-guide">Panduan Cepat</button>
+        <button type="button" id="juri-logout">Keluar</button>
+      </div>
+    </div>
+  </div>
+</header>
+
+<main class="juri-main">
+  <div id="juri-banner" class="banner" role="status" hidden></div>
+  <section id="panel-juri" aria-label="Tugas Juri"></section>
+</main>
+
+<script src="js/config.js"></script>
+<script src="js/api.js"></script>
+<script src="js/db-sync.js"></script>
+<script src="js/auth.js"></script>
+<script src="js/tab-rekap-nilai.js"></script>
+<script>
+'use strict';
+(function (global) {
+  const config = global.RekapConfig;
+  const auth = global.RekapAuth;
+  const api = global.RekapApi;
+  const db = global.RekapDB;
+  const session = auth.requireLogin();
+  if (!session) return;
+  if (session.peran !== 'JURI') {
+    auth.routeByRole(session);
+    return;
+  }
+
+  const eventCode = String(session.kodeEvent || '').trim();
+  const cacheKey = 'state:juri:' + String(session.username || '').toLowerCase() + ':' + eventCode;
+  const state = {
+    kodeEvent: eventCode,
+    jenjang: session.jenjangTugas || '',
+    overview: {},
+    tabs: {},
+    roleContext: null,
+    dataFresh: false
+  };
+  let loadId = 0;
+
+  function showBanner(message, type) {
+    const banner = document.getElementById('juri-banner');
+    banner.hidden = false;
+    banner.className = 'banner ' + (type || '');
+    banner.textContent = message;
+  }
+
+  function renderHeader() {
+    const overview = state.overview || {};
+    document.getElementById('juri-event-name').textContent =
+      overview.Nama_Event || overview.Kode_Event || state.kodeEvent || 'Event Juri';
+    document.getElementById('juri-user-name').textContent =
+      (session.nama || session.username || 'Juri') + ' • Juri';
+  }
+
+  function context() {
+    return {
+      session: session,
+      peran: session.peran,
+      kodeEvent: state.kodeEvent,
+      jenjang: state.jenjang,
+      state: state,
+      dataFresh: state.dataFresh,
+      reloadState: loadEventState,
+      refresh: renderJuri
+    };
+  }
+
+  function renderJuri() {
+    renderHeader();
+    const panel = document.getElementById('panel-juri');
+    if (global.RekapLayarJuri && typeof global.RekapLayarJuri.init === 'function') {
+      global.RekapLayarJuri.init(panel, context());
+    }
+  }
+
+  async function loadEventState() {
+    const currentLoad = ++loadId;
+    let hasCache = false;
+    if (db && typeof db.cacheGet === 'function') {
+      try {
+        const cached = await db.cacheGet(cacheKey);
+        if (currentLoad !== loadId) return;
+        if (cached && cached.overview && cached.tabs) {
+          state.overview = cached.overview;
+          state.tabs = cached.tabs;
+          state.roleContext = cached.roleContext || null;
+          state.dataFresh = false;
+          hasCache = true;
+          renderJuri();
+        }
+      } catch (error) {
+        showBanner('Cache Juri tidak dapat dibaca: ' +
+          (error.message || 'penyimpanan lokal gagal.'), 'warning');
+      }
+    }
+
+    try {
+      const response = await api.get('getDataState', { kodeEvent: state.kodeEvent });
+      if (currentLoad !== loadId) return;
+      if (!response || !response.ok || !response.data) {
+        throw new Error((response && response.error) || 'Data tugas Juri gagal dimuat.');
+      }
+      state.overview = response.data.overview || {};
+      state.tabs = response.data.tabs || {};
+      state.roleContext = response.data.roleContext || null;
+      state.dataFresh = true;
+      renderJuri();
+      const banner = document.getElementById('juri-banner');
+      banner.hidden = true;
+      if (db && typeof db.cacheSet === 'function') {
+        db.cacheSet(cacheKey, response.data).catch(function (error) {
+          showBanner('Data terbaru dimuat, tetapi cache gagal disimpan: ' +
+            (error.message || 'penyimpanan lokal gagal.'), 'warning');
+        });
+      }
+    } catch (error) {
+      if (currentLoad !== loadId) return;
+      showBanner(hasCache
+        ? 'Menampilkan cache luring. ' + (error.message || 'Data terbaru belum tersedia.')
+        : (error.message || 'Data tugas Juri gagal dimuat.'), hasCache ? 'warning' : 'error');
+    }
+  }
+
+  function bindMenu() {
+    const toggle = document.getElementById('juri-menu-toggle');
+    const menu = document.getElementById('juri-menu');
+    toggle.addEventListener('click', function () {
+      menu.hidden = !menu.hidden;
+      toggle.setAttribute('aria-expanded', menu.hidden ? 'false' : 'true');
+    });
+    document.getElementById('juri-logout').addEventListener('click', function () {
+      auth.logout();
+    });
+    document.getElementById('juri-guide').addEventListener('click', function () {
+      menu.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      const message = 'Pilih tim, isi seluruh butir tugas, lalu Simpan & Kirim. Draf tersimpan lokal dan kiriman akan tersinkron saat koneksi tersedia.';
+      if (global.Swal && typeof global.Swal.fire === 'function') {
+        global.Swal.fire({ icon: 'info', title: 'Panduan Cepat Juri', text: message, confirmButtonText: 'Mengerti' });
+      } else {
+        global.alert(message);
+      }
+    });
+    document.addEventListener('click', function (event) {
+      if (!menu.hidden && !event.target.closest('.juri-topbar-actions')) {
+        menu.hidden = true;
+        toggle.setAttribute('aria-expanded', 'false');
+      }
+    });
+  }
+
+  async function init() {
+    if (config && typeof config.applyBrandImages === 'function') config.applyBrandImages();
+    if (db && typeof db.mountIndicator === 'function') {
+      db.mountIndicator(document.getElementById('juri-sync-indicator'));
+    }
+    bindMenu();
+    if (!state.kodeEvent) {
+      showBanner('Sesi Juri tidak memiliki Kode Event. Silakan masuk kembali.', 'error');
+      return;
+    }
+    await loadEventState();
+    if (db && typeof db.processQueue === 'function') {
+      db.processQueue().catch(function (error) {
+        showBanner('Antrean belum dapat diproses: ' + (error.message || 'sinkronisasi gagal.'), 'warning');
+      });
+    }
+  }
+
+  if (document.readyState === 'loading') {
+    document.addEventListener('DOMContentLoaded', init);
+  } else {
+    init();
+  }
+})(window);
+</script>
+</body>
+</html>

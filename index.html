@@ -3,9 +3,9 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
-<title>Rekap Andalan — Klasemen &amp; Informasi Event LKBB</title>
-<meta name="description" content="Portal publik Rekap Andalan: informasi event LKBB, daftar peserta, linimasa tampil, dan klasemen sementara.">
-<meta name="theme-color" content="#0D1B2A">
+<title>Rekap Andalan — Platform Rekapitulasi LKBB</title>
+<meta name="description" content="Platform tabulasi, klasemen, dan informasi lomba baris-berbaris.">
+<meta name="theme-color" content="#F7F9FC">
 <link rel="manifest" href="manifest.json">
 <link rel="icon" type="image/png" href="data:image/gif;base64,R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7">
 <link rel="stylesheet" href="css/style.css">
@@ -13,161 +13,158 @@
 </head>
 <body>
 
-<!-- 1 Bar Atas Tunggal -->
-<header class="topbar">
-  <div class="container topbar-inner">
-    <a href="index.html" class="brand">
+<header class="topbar public-header">
+  <div class="container public-header-inner">
+    <a href="#hero" class="brand">
       <img data-brand-logo alt="Logo Rekap Andalan" class="brand-logo-img">
-      <img id="topbar-org-logo" class="topbar-org-logo" alt="Logo Penyelenggara" hidden>
-      <span class="brand-text">
-        Rekap Andalan
-        <small>Tabulasi &amp; Klasemen LKBB</small>
-      </span>
+      <span class="brand-text">Rekap Andalan</span>
     </a>
-
+    <nav class="pill-nav" id="cover-nav" aria-label="Navigasi utama">
+      <a class="pill-nav-item active" href="#hero" aria-current="page"><span>Hero</span></a>
+      <a class="pill-nav-item" href="#event"><span>Event</span></a>
+      <a class="pill-nav-item" href="#ticketing"><span>Ticketing</span></a>
+      <a class="pill-nav-item" href="#voting"><span>Voting</span></a>
+      <a class="pill-nav-item" href="#paket"><span>Paket</span></a>
+    </nav>
     <div class="topbar-controls">
-      <select id="event-selector" class="event-picker" aria-label="Pilih Event" hidden></select>
       <button type="button" class="btn btn-outline btn-sm btn-login-desktop" id="btn-login-desktop">Masuk</button>
     </div>
   </div>
 </header>
 
-<main class="container landing-main">
-  <div id="landing-banner" class="banner" hidden></div>
+<main class="container landing-main cover-main">
+  <section class="section-head landing-hero cover-hero" id="hero" aria-labelledby="landing-title">
+    <div class="section-head-copy">
+      <span class="eyebrow">PLATFORM REKAPITULASI LKBB</span>
+      <h1 class="display" id="landing-title">REKAP ANDALAN</h1>
+      <p class="lede">Tabulasi, klasemen, dan informasi lomba baris-berbaris</p>
+    </div>
+    <div class="cover-hero-actions">
+      <a class="btn-pill" href="#event">Jelajahi Event</a>
+      <button type="button" class="btn btn-navy btn-pill-action" id="btn-login-hero">Masuk</button>
+    </div>
+    <div class="cover-capabilities" aria-label="Kemampuan Rekap Andalan">
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h4"/></svg></span>
+        <h3>Penilaian Digital &amp; OMR</h3>
+        <p>Pengisian nilai digital dan alur pemindai lembar OMR.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 19V5M3 19h18M7 15l4-4 3 2 6-7"/></svg></span>
+        <h3>Live Score Arena</h3>
+        <p>Papan skor publik untuk memantau hasil yang dibagikan.</p>
+      </article>
+      <article class="feature-card">
+        <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M6 3h9l4 4v14H6zM15 3v5h5M9 13h7M9 17h7"/></svg></span>
+        <h3>Rekap &amp; Cetak F4/A4</h3>
+        <p>Rekap nilai, dokumen kejuaraan, dan keluaran cetak.</p>
+      </article>
+    </div>
+  </section>
 
-  <!-- Hero Identitas Event Terpilih -->
-  <section class="card hero-event" aria-label="Identitas Event">
-    <div class="hero-event-body">
-      <div class="hero-org-row">
-        <img id="hero-org-logo" class="hero-org-logo" alt="Logo Penyelenggara" hidden>
-        <div id="hero-org-fallback" class="hero-org-fallback" aria-hidden="true">RA</div>
-        <div>
-          <span id="hero-status" class="badge badge-draft">Memuat...</span>
-          <h1 id="hero-event-name">Memuat Informasi Event…</h1>
-        </div>
+  <section class="landing-section" id="event" aria-labelledby="event-section-title">
+    <div class="section-head landing-section-head">
+      <div class="section-head-copy">
+        <span class="eyebrow">KELOLA &amp; IKUTI EVENT</span>
+        <h2 class="display" id="event-section-title">EVENT</h2>
+        <p class="lede">Jelajahi informasi lomba dan hasil yang tersedia untuk publik.</p>
       </div>
+      <a class="btn-pill" href="#event-carousel">Jelajahi Event</a>
+    </div>
+    <div class="carousel-shell">
+      <div class="poster-carousel" id="event-carousel" role="group" aria-label="Daftar event">
+        <p class="event-empty-state">Memuat daftar event…</p>
+      </div>
+      <button type="button" class="carousel-arrow carousel-arrow--prev" id="event-carousel-prev" aria-label="Event sebelumnya" hidden></button>
+      <button type="button" class="carousel-arrow carousel-arrow--next" id="event-carousel-next" aria-label="Event berikutnya" hidden></button>
+    </div>
+  </section>
 
-      <div class="hero-meta-grid">
-        <div class="hero-meta-item">
-          <span class="lbl">Instansi Penyelenggara</span>
-          <span class="val" id="hero-instansi">-</span>
-        </div>
-        <div class="hero-meta-item">
-          <span class="lbl">Penanggung Jawab</span>
-          <span class="val" id="hero-pj">-</span>
-        </div>
-        <div class="hero-meta-item">
-          <span class="lbl">Venue / Lokasi</span>
-          <span class="val" id="hero-venue">-</span>
-        </div>
-        <div class="hero-meta-item">
-          <span class="lbl">Tanggal Pelaksanaan</span>
-          <span class="val" id="hero-tanggal">-</span>
-        </div>
+  <section class="landing-section" id="ticketing" aria-labelledby="ticketing-title">
+    <div class="section-head landing-section-head">
+      <div class="section-head-copy">
+        <span class="eyebrow">BELI TIKET ONLINE</span>
+        <h2 class="display" id="ticketing-title">E-TICKETING</h2>
+        <p class="lede">Tiket digital untuk event favoritmu</p>
       </div>
     </div>
-
-    <div class="hero-pamflet-wrap">
-      <img id="hero-pamflet" class="hero-pamflet-img" alt="Pamflet Event" hidden>
-      <div id="hero-pamflet-empty" class="empty">Pamflet event belum tersedia</div>
-    </div>
+    <article class="coming-soon-card">
+      <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 6h16v12H4zM8 6v3M16 15v3M8 12h8"/></svg></span>
+      <div><h3>Segera Hadir</h3><p>Informasi E-Ticketing akan tersedia di sini.</p></div>
+    </article>
   </section>
 
-  <!-- Filter Divisi Jenjang & Indikator Linimasa Adaptif -->
-  <section class="card timeline-card" aria-label="Filter Jenjang dan Linimasa">
-    <div id="jenjang-filter" class="tab-strip" role="group" aria-label="Filter Divisi Jenjang">
-      <button type="button" class="tab active" data-jenjang="SEMUA">Semua Jenjang</button>
-      <button type="button" class="tab" data-jenjang="SD/MI">SD/MI</button>
-      <button type="button" class="tab" data-jenjang="SMP/MTs">SMP/MTs</button>
-      <button type="button" class="tab" data-jenjang="SMA/SMK/MA">SMA/SMK/MA</button>
-      <button type="button" class="tab" data-jenjang="Purna/Umum">Purna/Umum</button>
+  <section class="landing-section" id="voting" aria-labelledby="voting-title">
+    <div class="section-head landing-section-head">
+      <div class="section-head-copy">
+        <span class="eyebrow">DUKUNG FAVORITMU</span>
+        <h2 class="display" id="voting-title">E-VOTING</h2>
+        <p class="lede">Vote untuk tim dan peserta favoritmu</p>
+      </div>
     </div>
-
-    <div class="timeline-head">
-      <span id="timeline-label" class="timeline-label">Menghitung jadwal lomba…</span>
-      <span id="timeline-sub" class="timeline-sub">0 Pasukan Terdaftar</span>
-    </div>
-    <div id="timeline-progress-wrap" class="progress-track" hidden>
-      <div id="timeline-progress-bar" class="progress-fill"></div>
-    </div>
+    <article class="coming-soon-card">
+      <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M12 21s-8-4.5-8-11a4.5 4.5 0 0 1 8-2.8A4.5 4.5 0 0 1 20 10c0 6.5-8 11-8 11z"/></svg></span>
+      <div><h3>Segera Hadir</h3><p>Informasi E-Voting akan tersedia di sini.</p></div>
+    </article>
   </section>
 
-  <!-- Klasemen Sementara (disembunyikan saat saklar Freeze aktif) -->
-  <section class="card" aria-label="Klasemen Sementara">
-    <div class="card-title">
-      <h2>Klasemen Sementara</h2>
-      <span id="klasemen-meta" class="badge badge-steel">Semua Jenjang</span>
+  <section class="landing-section" id="paket" aria-labelledby="package-title">
+    <div class="section-head landing-section-head">
+      <div class="section-head-copy">
+        <span class="eyebrow">PILIH PAKET ANDA</span>
+        <h2 class="display" id="package-title">PILIH PAKET ANDA</h2>
+        <p class="lede">Pilih cakupan kemampuan yang sesuai dengan kebutuhan event.</p>
+      </div>
     </div>
-
-    <div id="klasemen-freeze-msg" class="freeze-box" hidden>
-      Klasemen sementara sedang dibekukan oleh panitia hingga pengesahan resmi.
-    </div>
-
-    <div id="klasemen-wrap" class="table-wrap">
-      <table class="tbl">
-        <thead>
-          <tr>
-            <th class="sticky-left">Peringkat</th>
-            <th>No. Tampil</th>
-            <th>Jenjang</th>
-            <th>Nama Pasukan</th>
-            <th>Total Nilai</th>
-          </tr>
-        </thead>
-        <tbody id="klasemen-tbody">
-          <tr><td colspan="5" class="empty">Memuat klasemen…</td></tr>
-        </tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Daftar Peserta -->
-  <section class="card" aria-label="Daftar Peserta">
-    <div class="card-title">
-      <h2>Daftar Peserta</h2>
-      <span id="peserta-count" class="badge badge-steel">0 Pasukan</span>
-    </div>
-
-    <div class="table-wrap">
-      <table class="tbl">
-        <thead>
-          <tr>
-            <th class="sticky-left">No. Tampil</th>
-            <th>Jenjang</th>
-            <th>Nama Pasukan</th>
-            <th>Asal Sekolah</th>
-            <th>Status</th>
-          </tr>
-        </thead>
-        <tbody id="peserta-tbody">
-          <tr><td colspan="5" class="empty">Memuat daftar peserta…</td></tr>
-        </tbody>
-      </table>
+    <div class="feature-panel package-panel">
+      <div class="package-grid">
+        <article class="package-card package-card--ice">
+          <span class="feature-card-tag">Penilaian</span>
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M5 4h14v16H5zM8 8h8M8 12h8M8 16h4"/></svg></span>
+          <h3>Paket Rekap Nilai</h3>
+          <p>Input, pemantauan, dan rekapitulasi nilai lomba.</p>
+          <strong class="package-price">Hubungi Admin</strong>
+          <button type="button" class="btn-cta package-contact">Mulai Sekarang</button>
+        </article>
+        <article class="package-card package-card--pale">
+          <span class="feature-card-tag">Publik</span>
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M3 19V5M3 19h18M7 15l4-4 3 2 6-7"/></svg></span>
+          <h3>Paket Live Score</h3>
+          <p>Papan Live Score publik dengan pengaturan tampilan.</p>
+          <strong class="package-price">Hubungi Admin</strong>
+          <button type="button" class="btn-cta btn-cta--outline package-contact">Mulai Sekarang</button>
+        </article>
+        <article class="package-card package-card--beige">
+          <span class="feature-card-tag">Lengkap</span>
+          <span class="feature-icon" aria-hidden="true"><svg viewBox="0 0 24 24"><path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/></svg></span>
+          <h3>Paket Lengkap</h3>
+          <p>Gabungan pengelolaan nilai, rekap, dan Live Score.</p>
+          <strong class="package-price">Hubungi Admin</strong>
+          <button type="button" class="btn-cta package-contact">Mulai Sekarang</button>
+        </article>
+      </div>
     </div>
   </section>
 </main>
 
-<!-- Tombol Masuk Mengambang (Khusus HP) -->
-<button type="button" class="btn btn-navy btn-login-floating" id="btn-login-floating">Masuk ke Ruang Kerja</button>
-
-<footer class="app-footer">
-  <b>Rekap Andalan</b> — Sistem Tabulasi &amp; Manajemen Kompetisi LKBB
-</footer>
+<button type="button" class="btn btn-navy btn-login-floating" id="btn-login-floating">Masuk</button>
+<footer class="app-footer"><b>Rekap Andalan</b> — Platform rekapitulasi LKBB</footer>
 
 <!-- Modal Login Satu Pintu (1 Form untuk 3 Peran) -->
 <div class="overlay" id="panel-login" role="dialog" aria-modal="true" aria-labelledby="login-modal-title">
   <div class="panel">
     <div class="card-title">
-      <h2 id="login-modal-title">Masuk Rekap Andalan</h2>
+      <div class="login-modal-brand">
+        <img data-brand-logo alt="Logo Rekap Andalan" class="login-modal-logo">
+        <h2 id="login-modal-title">Masuk Rekap Andalan</h2>
+      </div>
       <button type="button" class="btn btn-outline btn-xs" id="btn-login-close" aria-label="Tutup">Tutup</button>
     </div>
-
     <div id="login-error" class="banner error" hidden></div>
-
     <form id="form-login" novalidate>
       <div class="field">
-        <label for="login-kode">Kode Event</label>
-        <input class="input" id="login-kode" name="kodeEvent" autocomplete="off" required placeholder="cth: LKBB-2026 atau PUSAT">
+        <label for="login-kode">Kode Event <span class="hint">(khusus Juri)</span></label>
+        <input class="input" id="login-kode" name="kodeEvent" autocomplete="off" placeholder="Kosongkan untuk Super Admin atau Penyelenggara">
       </div>
       <div class="field">
         <label for="login-username">Username</label>

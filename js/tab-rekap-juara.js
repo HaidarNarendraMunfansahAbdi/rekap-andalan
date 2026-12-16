@@ -56,17 +56,31 @@
   }
 
   function readModel(ctx, grade) {
+    const participantTab = (ctx.state && ctx.state.tabs && ctx.state.tabs.Peserta) || {};
+    const participantHeaders = (participantTab.headers || []).map(function (header) {
+      return String(header || '').trim().toLowerCase();
+    });
+    const schoolIndex = participantHeaders.indexOf('asal_sekolah');
+    const statusIndex = participantHeaders.indexOf('status');
+    const reguIndex = participantHeaders.indexOf('regu');
     const participants = rowsOf(ctx, 'Peserta').filter(function (row) {
       return String(row[0] || '').trim() && String(row[1] || '').trim() === grade;
     }).map(function (row) {
+      const school = String(row[schoolIndex >= 0 ? schoolIndex : 3] || '').trim();
+      const regu = String(row[reguIndex >= 0 ? reguIndex : 7] || '').trim();
+      const displayIndex = participantHeaders.indexOf('nama_tampil');
+      const displayName = displayIndex >= 0
+        ? String(row[displayIndex] || '').trim()
+        : school + (regu ? ' (' + regu + ')' : '');
       return {
         no: String(row[0]).trim(),
         grade: grade,
         team: String(row[2] || '').trim(),
-        school: String(row[3] || '').trim(),
+        school: displayName || school,
+        regu: regu,
         coach: String(row[4] || '').trim(),
         whatsapp: String(row[5] || '').trim(),
-        participantStatus: String(row[6] || '').trim()
+        participantStatus: String(row[statusIndex >= 0 ? statusIndex : 6] || '').trim()
       };
     }).sort(function (a, b) {
       return new Intl.Collator('id', { numeric: true, sensitivity: 'base' }).compare(a.no, b.no);
@@ -93,12 +107,15 @@
         winners: Math.max(1, Math.floor(Number(row[4]) || 1)),
         mcOrder: Math.max(1, Math.floor(Number(row[5]) || index + 1)),
         mappings: parseJsonArray(row[6], 'Pemetaan gelar ' + (row[1] || row[0])),
-        penalty: String(row[7] || 'TANPA_POTONGAN').toUpperCase()
+        penalty: String(row[7] || 'TANPA_POTONGAN').toUpperCase(),
+        tieBreakers: parseJsonArray(row[8], 'Prioritas Tie-Breaker ' + (row[1] || row[0])),
+        manualInput: String(row[0] || '').trim().toUpperCase() === 'JUARA-FAVORIT',
+        manualScores: row[9] ? JSON.parse(String(row[9])) : {}
       };
     }).sort(function (a, b) { return a.mcOrder - b.mcOrder; });
-    const tieBreakers = awardRows.length
-      ? parseJsonArray(awardRows[0][8], 'Prioritas Tie-Breaker')
-      : [];
+    const finalTieBreakRule = String((ctx.state && ctx.state.overview &&
+      ctx.state.overview.Aturan_Seri_Akhir) || (awardRows[0] && awardRows[0][10]) ||
+      'NO_TAMPIL_TERKECIL').trim().toUpperCase();
     const activeJudges = rowsOf(ctx, 'Daftar_Juri').map(function (row, index) {
       const taskGrades = String(row[4] || '').split(',').map(function (item) { return item.trim(); });
       const slot = Number(String(row[0] || '').replace(/\D/g, '')) || index + 1;
@@ -108,6 +125,9 @@
     const timers = rowsOf(ctx, 'Timer_Lapangan').filter(function (row) {
       return String(row[2] || '').trim() === grade;
     });
+    const timerHeaders = (ctx.state.tabs.Timer_Lapangan || {}).headers || [];
+    const rankCapIndex = timerHeaders.indexOf('Batas_Nilai_Peringkat');
+    const generalCapIndex = timerHeaders.indexOf('Batas_Nilai_Umum');
     const timerByTeam = Object.create(null);
     timers.forEach(function (row) { timerByTeam[String(row[0] || '').trim()] = row; });
     const scoreRows = [];
@@ -144,10 +164,15 @@
       return {
         teamId: team.no, no: team.no, name: team.team || team.school || team.no,
         school: team.school, coach: team.coach, whatsapp: team.whatsapp,
-        status: status, dq: status === 'DQ', timer: timer
+        status: status, dq: status === 'DQ', timer: timer,
+        scoreCaps: {
+          PERINGKAT: rankCapIndex >= 0 && timer[rankCapIndex] !== ''
+            ? Number(timer[rankCapIndex]) : null,
+          UMUM: generalCapIndex >= 0 && timer[generalCapIndex] !== ''
+            ? Number(timer[generalCapIndex]) : null
+        }
       };
     });
-    const timerHeaders = (ctx.state.tabs.Timer_Lapangan || {}).headers || [];
     const rankPenaltyIndex = timerHeaders.indexOf('Penalti_Peringkat');
     const generalPenaltyIndex = timerHeaders.indexOf('Penalti_Umum');
     const penalties = teams.reduce(function (result, team) {
@@ -162,8 +187,8 @@
         ]
         : [{ type: 'UMUM', points: legacyTotal || 0 }];
       entries.forEach(function (item) {
-        if (item.points > 0) result.push({
-          teamId: team.teamId, type: item.type, points: item.points
+        if (item.points !== 0) result.push({
+            teamId: team.teamId, type: item.type, points: Math.abs(item.points)
         });
       });
       return result;
@@ -172,7 +197,7 @@
     if (awards.length && global.RekapHitung && typeof global.RekapHitung.hitung === 'function') {
       result = global.RekapHitung.hitung({
         teams: teams, aspects: aspects, rubric: rubric, scores: scoreRows,
-        penalties: penalties, awards: awards, tieBreakers: tieBreakers
+        penalties: penalties, awards: awards, finalTieBreakRule: finalTieBreakRule
       });
     }
     const rankingByAward = Object.create(null);
@@ -190,7 +215,7 @@
     });
     return {
       grade: grade, participants: participants, teams: teams, aspects: aspects, rubric: rubric,
-      awards: awards, tieBreakers: tieBreakers, scoreRows: scoreRows, teamScores: teamScores,
+      awards: awards, finalTieBreakRule: finalTieBreakRule, scoreRows: scoreRows, teamScores: teamScores,
       judgeSlots: Object.keys(judgeSlots).map(Number).sort(function (a, b) { return a - b; }),
       judgeNames: judgeNames, timers: timerByTeam, penalties: penalties, rankings: result.gelar,
       rankingByAward: rankingByAward, perJuri: perJuri, perAspek: perAspek
@@ -307,21 +332,44 @@
     if (!model.awards.length) {
       return '<section class="card"><h3>Klasemen Gelar</h3><p class="hint">Belum ada gelar tersimpan pada Sub-Tab 3B.</p></section>';
     }
-    return model.rankings.map(function (award) {
-      const rows = award.rankings.map(function (entry) {
-        const team = model.participants.find(function (item) { return item.no === entry.teamId; }) || {};
-        return '<tr><td class="sticky-col sticky-col-0">' + esc(entry.teamId) + '</td><td class="sticky-col sticky-col-1">' +
-          esc(team.school || '—') + '</td><td>' + (entry.rank === null ? 'DQ' : entry.rank) +
-          '</td><td>' + esc(team.team || '—') + '</td><td>' + format(entry.score) + '</td><td>' +
-          format(entry.penalty) + '</td><td>' + format(entry.netScore) + '</td><td>' +
-          esc(entry.status) + '</td></tr>';
+    const groups = [
+      { title: 'Utama / Harapan', codes: ['JUARA-UTAMA'] },
+      { title: 'Umum', codes: ['JUARA-UMUM'] },
+      { title: 'Best', prefix: 'BEST-' },
+      { title: 'Favorit', codes: ['JUARA-FAVORIT'] },
+      { title: 'Gelar Lainnya' }
+    ];
+    const rendered = Object.create(null);
+    model.rankings.forEach(function (award) {
+      const code = String(award.code || '').toUpperCase();
+      const group = groups.find(function (item) {
+        return (item.codes && item.codes.indexOf(code) !== -1) ||
+          (item.prefix && code.indexOf(item.prefix) === 0);
+      }) || groups[groups.length - 1];
+      if (!rendered[group.title]) rendered[group.title] = [];
+      rendered[group.title].push(award);
+    });
+    return groups.filter(function (group) {
+      return rendered[group.title] && rendered[group.title].length;
+    }).map(function (group) {
+      const groupCards = rendered[group.title].map(function (award) {
+        const rows = award.rankings.map(function (entry) {
+          const team = model.participants.find(function (item) { return item.no === entry.teamId; }) || {};
+          return '<tr><td class="sticky-col sticky-col-0">' + esc(entry.teamId) +
+            '</td><td class="sticky-col sticky-col-1">' + esc(team.school || '—') +
+            '</td><td>' + (entry.rank === null ? (entry.status === 'DQ' ? 'DQ' : '—') : entry.rank) +
+            '</td><td>' + esc(team.team || '—') + '</td><td>' + format(entry.score) +
+            '</td><td>' + format(entry.penalty) + '</td><td>' + format(entry.netScore) +
+            '</td><td>' + esc(entry.status) + '</td></tr>';
+        }).join('');
+        return '<section class="card"><h4>' + esc(award.name) +
+          '</h4><div class="table-wrap champion-table-wrap"><table class="tbl champion-table"><thead><tr>' +
+          '<th class="sticky-col sticky-col-0">No. Tampil</th><th class="sticky-col sticky-col-1">Nama Sekolah</th>' +
+          '<th>Peringkat</th><th>Nama Tim</th><th>Nilai</th><th>Potongan</th><th>Nilai Bersih</th><th>Status</th>' +
+          '</tr></thead><tbody>' + (rows || '<tr><td colspan="8">Belum ada nilai untuk klasemen.</td></tr>') +
+          '</tbody></table></div></section>';
       }).join('');
-      return '<section class="card"><h3>' + esc(award.name) + '</h3><div class="table-wrap champion-table-wrap">' +
-        '<table class="tbl champion-table"><thead><tr><th class="sticky-col sticky-col-0">No. Tampil</th>' +
-        '<th class="sticky-col sticky-col-1">Nama Sekolah</th><th>Peringkat</th><th>Nama Tim</th><th>Nilai</th><th>Potongan</th>' +
-        '<th>Nilai Bersih</th><th>Status</th></tr></thead><tbody>' +
-        (rows || '<tr><td colspan="8">Belum ada nilai untuk klasemen.</td></tr>') +
-        '</tbody></table></div></section>';
+      return '<section class="champion-award-group"><h3>' + esc(group.title) + '</h3>' + groupCards + '</section>';
     }).join('');
   }
 
@@ -753,13 +801,15 @@
 
   function render(panel, ctx) {
     const grade = ctx.jenjang;
+    const sectionHead = '<div class="section-head dashboard-section-head"><div class="section-head-copy">' +
+      '<span class="eyebrow">HASIL KEJUARAAN</span><h2 class="display">REKAP JUARA</h2></div></div>';
     if (!ctx.kodeEvent || JENJANG.indexOf(grade) === -1) {
-      panel.innerHTML = '<section class="card"><h2>Rekap Juara</h2>' +
+      panel.innerHTML = sectionHead + '<section class="card"><h2>Rekap Juara</h2>' +
         '<p class="hint">Pilih event dan jenjang aktif untuk melihat klasemen.</p></section>';
       return;
     }
     if (!global.RekapHitung || typeof global.RekapHitung.hitung !== 'function') {
-      panel.innerHTML = '<section class="card"><h2>Rekap Juara</h2>' +
+      panel.innerHTML = sectionHead + '<section class="card"><h2>Rekap Juara</h2>' +
         '<p class="banner error">Mesin perhitungan Rekap Juara belum tersedia.</p></section>';
       return;
     }
@@ -771,7 +821,7 @@
     }).join('');
     const status = String((ctx.state.overview || {}).Freeze_Klasemen || '').toUpperCase() === 'TRUE'
       ? '<span class="badge badge-amber">Klasemen dibekukan</span>' : '';
-    panel.innerHTML = '<div class="champion-root"><section class="card champion-heading"><div><h2>Rekap Juara · ' +
+    panel.innerHTML = sectionHead + '<div class="champion-root"><section class="card champion-heading"><div><h2>Rekap Juara · ' +
       esc(grade) + '</h2><p class="hint">Klasemen per gelar dan matriks nilai per Juri.</p></div>' +
       status + '</section>' + renderStandings(model) + renderMatrix(model) + renderLiveBuilder(model, config) +
       renderCueCards(model) + '<section class="card champion-actions"><h3>PDF Rincian Nilai Per Tim</h3>' +
