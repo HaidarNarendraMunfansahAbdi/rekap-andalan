@@ -2,7 +2,7 @@
 (function (global) {
   'use strict';
 
-  const BRAND_LOGO_PATH = 'img/Salinan%20LOGO%20REKAPANDALAN.png';
+  const BRAND_LOGO_PATH = 'img/logo.png';
 
   const ROLE_LABELS = {
     SUPERADMIN: 'Super Admin',

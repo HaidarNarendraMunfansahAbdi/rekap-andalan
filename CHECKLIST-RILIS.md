@@ -1,6 +1,13 @@
 # Checklist Rilis REKAP ANDALAN
 
-Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture atau mock; bukan pengganti uji pada GAS/Sheets produksi.
+Status diperbarui 16 Desember 2026. Cakupan REVISI 2: peran, otorisasi server, layar Juri/Stopwatch, model penilaian, serta alur nilai. Cakupan REVISI 3: perhitungan juara, tie-break, DQ, dan verifikasi golden. Centang lokal berarti diuji dengan fixture atau mock; bukan pengganti uji pada GAS/Sheets produksi.
+
+## Belum diuji pada produksi
+
+- [ ] Deploy versi GAS terbaru sebagai Web App dan verifikasi URL serta eksekusi pada deployment.
+- [ ] Uji login Super Admin, Penyelenggara, Juri, dan Juri Stopwatch dengan akun uji.
+- [ ] Uji pemulihan antrean offline langsung pada HP setelah koneksi diputus dan dipulihkan.
+- [ ] Cetak dan periksa hasil fisik F4/A4 agar tidak terpotong.
 
 ## Pemeriksaan lokal
 
@@ -24,7 +31,8 @@ Status disiapkan 10 Desember 2026. Centang lokal berarti diuji dengan fixture at
 - [x] Mock otorisasi GAS: STOPWATCH ditolak saat mengirim nilai dan state-nya hanya memuat peserta aman serta catatan waktu; Penyelenggara A ditolak untuk event milik B.
 - [x] Navigasi kelima tab dashboard; seluruh panel dapat berpindah tanpa error JavaScript.
 - [x] Uji responsif dashboard, Juri, dan Stopwatch pada 360, 412, 768, 1024, 1366, 1920 px serta landscape 844 × 390: tidak ada overflow dokumen atau tumpang tindih header/konten.
-- [x] Service Worker v12 berhasil terpasang di browser lokal; seluruh 30 aset app shell tersedia, termasuk `juri.html`, `stopwatch.html`, preset, golden, dan tiga ikon PWA. Cache berisi golden serta ikon; permintaan GAS tidak dimasukkan ke app shell.
+- [x] Service Worker v13 mem-precache 34 aset, termasuk `juri.html`, `stopwatch.html`, preset, golden, logo, dan favicon. Permintaan GAS tidak dimasukkan ke app shell.
+- [x] Enam halaman memakai favicon dan touch icon lokal; referensi logo, favicon, dan ikon PWA merespons HTTP 200. Logo tampilan 256×256 berukuran sekitar 85 KB, dibanding aset lama sekitar 1,90 MB.
 - [x] `manifest.json` memakai tiga ikon file dengan ukuran dan `purpose` terpisah; `sw.js` lolos pemeriksaan sintaks dan `git diff --check`.
 - Catatan batas uji: API GAS dipalsukan di browser dan helper GAS diuji dengan mock terisolasi; ini bukan uji deployment Google Apps Script/Sheets produksi atau perangkat fisik.
 - Catatan harness: repositori tidak memiliki file test/spec atau test runner terpisah. Pemeriksaan mock yang dapat dijalankan ulang pada sesi ini dicantumkan di bagian ini; butir pada `Pemeriksaan lokal` adalah hasil validasi terdahulu.
